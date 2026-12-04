@@ -6,6 +6,9 @@
 service cannot stand on raw ground. Each needs the same things to be true first: machines that answer, names
 that resolve, certificates that every machine trusts, a place to keep secrets, someone watching.
 
+**[The technical paper](PAPER.md)** lists every idea the platform rests on, whether each is structural or a
+brand choice, what fills it (a maintained project, our own code, or nothing yet), and how to prove a copy works.
+
 This repository is not software. Neenv is not a product to install. It is the list of what must already be
 true on a platform before the applications on it can stand, and what each layer carries for them. Most layers
 are commodity parts; where no maintained project does the job, the part is our own code, and the table says so.
@@ -61,23 +64,8 @@ will do.
 
 ### Built here, then replaced
 
-Some ideas we first built ourselves. Once a maintained project did the same job, ours went: a part only we can
-operate is a part only we can fix. What each was, and what took its place:
-
-| Idea | What we built first | What replaced it | State |
-|---|---|---|---|
-| Checks that find a failure and reach a person | about seventy shell checks and a probe service of our own | Prometheus rules, blackbox_exporter, Alertmanager to chat | done |
-| Secrets delivered to each service | a wrapper around the people's password store and a generator that wrote each service's environment file | OpenBao, read by its agent on every server with the service's own certificate | done but the last deletions |
-| Recurring and on-demand jobs | one shell runner of seventy-six jobs and a run door on every server | Windmill as the one place to run, Ansible playbooks as the one body of each job | most moved; the deploys and restores left |
-| Deploys | a deploy hook and a deploy script per application | Gitea Actions in each application's own repository | each route has its workflow |
-| The catalogue | our own catalogue database (24 tables) and a service that served it | NetBox, loaded from the declarations | done |
-| DNS records | zone templates and scripts per DNS host | OctoDNS, writing from the catalogue | done |
-| A document index and search | our own index service and search over every repository | MkDocs for the site, Open WebUI over the same documents | done |
-| The work board | our own board service, about 11,000 lines | Gitea Issues | migration rehearsed, not yet moved |
-| A service's identity | bearer badges issued by a service of ours | step-ca certificates whose name is `application@environment` | the last badges being retired |
-
-The idea stays ours where no project holds it: the rules themselves (written as checks, run by Gitea Actions), the
-loader from declarations into the catalogue, the sign-in extension, the file store and the mail service above.
+Some ideas we first built ourselves and replaced once a maintained project did the same job. What each was, and
+what took its place, is in [the technical paper](PAPER.md#6-built-here-then-replaced).
 
 ## Before building on it
 
