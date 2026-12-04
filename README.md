@@ -7,8 +7,8 @@ service cannot stand on raw ground. Each needs the same things to be true first:
 that resolve, certificates that every machine trusts, a place to keep secrets, someone watching.
 
 This repository is not software. Neenv is not a product to install. It is the list of what must already be
-true on a platform before the applications on it can stand, and what each layer carries for them. Every layer
-is a commodity part; what is written here is which parts, and why each one is needed.
+true on a platform before the applications on it can stand, and what each layer carries for them. Most layers
+are commodity parts; where no maintained project does the job, the part is our own code, and the table says so.
 
 ## What stands on it
 
@@ -23,26 +23,61 @@ Anything built later stands on the same ground. Nothing in this table can exist 
 
 ## The layers
 
-Each layer is a commodity part. The right-hand column is what we run for it; any part that does the same job will do.
+Every feature the platform needs, and what provides it. **Third-party** means a maintained project anyone can run
+without us; **ours** means code written here, used only where no such project does the job, and published where
+others can use it (the projects above). The right-hand column is what we run; any part that does the same job
+will do.
 
-| Layer | What it carries | What we run |
-|---|---|---|
-| **Machines and power** | Servers that stay up, and a UPS under each one that shuts it down cleanly when the battery runs low. | [Debian](https://www.debian.org/) on bare metal, no virtual machines; [NUT](https://networkupstools.org/) watches each UPS |
-| **The network** | A private network joining every site and every device, so a phone away from home reaches a service as if it were at home. | [WireGuard](https://www.wireguard.com/), a full mesh between the sites; [Tailscale](https://tailscale.com/) as a second road where no port can be opened inward |
-| **DNS** | A name for every service. A name is how a person finds a service, and how the door knows where to send them back. | [Bind9](https://www.isc.org/bind/) on several servers for private names; [Cloudflare](https://www.cloudflare.com/) for public ones; [OctoDNS](https://github.com/octodns/octodns) writes both from files in git |
-| **A catalogue** | One list of every machine, service, name and address, which the other layers read instead of keeping their own copies. | [NetBox](https://netbox.dev/), loaded from files in git; [Ansible](https://www.ansible.com/) reads its machines from it |
-| **A certificate authority** | One root that every machine trusts. A browser trusts the door, the door trusts a service's back channel, and the proxy trusts a service's certificate, all because of that root. | [step-ca](https://smallstep.com/docs/step-ca/), with ACME for servers and SCEP for phones; the root is limited to our own names (pattern below) |
-| **A reverse proxy** | Holds TLS for every name. It verifies a calling service's certificate and tells the service behind it who is calling. | [nginx](https://nginx.org/) |
-| **PostgreSQL** | Holds the state of the door and of the services that serve other services. | [PostgreSQL](https://www.postgresql.org/); [MariaDB](https://mariadb.org/) for the older applications |
-| **An object store** | Files kept as objects, encrypted with a key the store never sees. | [Garage](https://garagehq.deuxfleurs.fr/) (S3-compatible), with customer-supplied keys |
-| **A public domain** | The door's address: the one place a stranger is sent to sign in. | [Keycloak](https://www.keycloak.org/) behind the door's public name |
-| **A scheduler** | Every recurring job (backups, checks, renewals) runs in one place, where its last run can be seen. | [Windmill](https://www.windmill.dev/); its jobs live in git |
-| **Backups** | Every store copied each night to a second place and a third, off site, and a restore proved on a schedule rather than assumed. | [restic](https://restic.net/) to a [REST server](https://github.com/restic/rest-server) at home and an append-only twin abroad; a nightly job restores and checks |
-| **Monitoring** | Every layer and every service is checked, and a failure reaches a person. | [Prometheus](https://prometheus.io/), [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) and [Grafana](https://grafana.com/), with the [blackbox](https://github.com/prometheus/blackbox_exporter) and [node exporters](https://github.com/prometheus/node_exporter); alerts land in [Mattermost](https://mattermost.com/) and by email |
-| **Mail** | Mail in for a named list of addresses, kept where a machine reads it; mail out signed so it is not taken for spam. | [Postfix](https://www.postfix.org/) at the edge accepting only the listed addresses, with [OpenDKIM](http://www.opendkim.org/); [Dovecot](https://www.dovecot.org/) stores what arrives (LMTP into Maildir, read by machines, no IMAP served); outgoing mail through [Google Workspace](https://workspace.google.com/) |
-| **Chat** | Where people and agents write to each other, and where alerts and job results are posted. | Mattermost, signed in through the door |
-| **A secret store** | Passwords and keys live in one store, never in a file beside the service that uses them. | [OpenBao](https://openbao.org/) for machines (each reads with its own certificate); [Vaultwarden](https://github.com/dani-garcia/vaultwarden) for people |
-| **Configuration and code** | Every machine is built from text, so a lost one is rebuilt rather than repaired. | Ansible from [Gitea](https://about.gitea.com/); [Gitea Actions](https://docs.gitea.com/usage/actions/overview) runs the checks and the deploys |
+| Layer | What it carries | Third-party or ours | What we run |
+|---|---|---|---|
+| **Machines and power** | Servers that stay up, and a UPS under each one that shuts it down cleanly when the battery runs low. | Third-party | [Debian](https://www.debian.org/) on bare metal, no virtual machines; [NUT](https://networkupstools.org/) watches each UPS  |
+| **The network** | A private network joining every site and every device, so a phone away from home reaches a service as if it were at home. | Third-party | [WireGuard](https://www.wireguard.com/), a full mesh between the sites; [Tailscale](https://tailscale.com/) as a second road where no port can be opened inward  |
+| **DNS** | A name for every service. A name is how a person finds a service, and how the door knows where to send them back. | Third-party | [Bind9](https://www.isc.org/bind/) on several servers for private names; [Cloudflare](https://www.cloudflare.com/) for public ones; [OctoDNS](https://github.com/octodns/octodns) writes both from files in git  |
+| **A catalogue** | One list of every machine, service, name and address, which the other layers read instead of keeping their own copies. | Third-party, loaded by ours | [NetBox](https://netbox.dev/), loaded from files in git; [Ansible](https://www.ansible.com/) reads its machines from it  |
+| **Declarations into the catalogue** | Each application declares, in its own repository, what it needs: names, ports, secrets, jobs. One loader reads every declaration into the catalogue and refuses one that is missing or collides; every configuration is then generated from the catalogue. | Ours | `netbox-load.py` and the manifest format |
+| **A certificate authority** | One root that every machine trusts. A browser trusts the door, the door trusts a service's back channel, and the proxy trusts a service's certificate, all because of that root. | Third-party | [step-ca](https://smallstep.com/docs/step-ca/), with ACME for servers and SCEP for phones; the root is limited to our own names (pattern below)  |
+| **A reverse proxy** | Holds TLS for every name. It verifies a calling service's certificate and tells the service behind it who is calling. | Third-party | [nginx](https://nginx.org/)  |
+| **PostgreSQL** | Holds the state of the door and of the services that serve other services. | Third-party | [PostgreSQL](https://www.postgresql.org/); [MariaDB](https://mariadb.org/) for the older applications  |
+| **An object store** | Files kept as objects, encrypted with a key the store never sees. | Third-party | [Garage](https://garagehq.deuxfleurs.fr/) (S3-compatible), with customer-supplied keys  |
+| **A file store for applications** | One place every application keeps its files, each file held by the applications that use it and removed only when none does, with one identity per application and environment. | Ours | [bhandara](https://github.com/ploutosservices/bhandara), on the object store and PostgreSQL |
+| **A public domain** | The door's address: the one place a stranger is sent to sign in. | Third-party | [Keycloak](https://www.keycloak.org/) behind the door's public name  |
+| **Sign-in for people** | One sign-in for every application: a person comes in through a provider they already have, or a passkey, and their own device's certificate raises them to the higher level an administrator needs. | Third-party, with an extension of ours | Keycloak, with [chowkidar](https://github.com/ploutosservices/chowkidar) inside it; [dvar](https://github.com/ploutosservices/dvar) is the door they make together |
+| **A scheduler** | Every recurring job (backups, checks, renewals) runs in one place, where its last run can be seen. | Third-party | [Windmill](https://www.windmill.dev/); its jobs live in git  |
+| **Backups** | Every store copied each night to a second place and a third, off site, and a restore proved on a schedule rather than assumed. | Third-party | [restic](https://restic.net/) to a [REST server](https://github.com/restic/rest-server) at home and an append-only twin abroad; a nightly job restores and checks  |
+| **Monitoring** | Every layer and every service is checked, and a failure reaches a person. | Third-party, with two exporters of ours | [Prometheus](https://prometheus.io/), [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) and [Grafana](https://grafana.com/), with the [blackbox](https://github.com/prometheus/blackbox_exporter) and [node exporters](https://github.com/prometheus/node_exporter); alerts land in [Mattermost](https://mattermost.com/) and by email  |
+| **Logs** | Every server's journal copied, as it is written, to one store the sender can add to and never change. | Third-party | systemd-journal-upload and systemd-journal-remote ([pattern](patterns/central-logs/README.md)) |
+| **Time** | Every machine keeps the same clock from several agreeing sources. | Third-party | [chrony](https://chrony-project.org/) ([pattern](patterns/time/README.md)) |
+| **Patching** | Security fixes go in every night; the full upgrade and reboot once a month, one machine at a time. | Third-party | Debian's unattended-upgrades ([pattern](patterns/patching/README.md)) |
+| **Mail** | Mail in for a named list of addresses, kept where a machine reads it; mail out signed so it is not taken for spam. | Third-party | [Postfix](https://www.postfix.org/) at the edge accepting only the listed addresses, with [OpenDKIM](http://www.opendkim.org/); [Dovecot](https://www.dovecot.org/) stores what arrives (LMTP into Maildir, read by machines, no IMAP served); outgoing mail through [Google Workspace](https://workspace.google.com/)  |
+| **Mail sent by applications** | One service that sends mail for every application, so none holds its own mail credentials; outside production every message goes to the tenant's own address, never the addressee. | Ours | [dakiya](https://github.com/ploutosservices/dakiya), sending through the edge above |
+| **Chat** | Where people and agents write to each other, and where alerts and job results are posted. | Third-party | Mattermost, signed in through the door  |
+| **A secret store** | Passwords and keys live in one store, never in a file beside the service that uses them. | Third-party | [OpenBao](https://openbao.org/) for machines (each reads with its own certificate); [Vaultwarden](https://github.com/dani-garcia/vaultwarden) for people  |
+| **Configuration and code** | Every machine is built from text, so a lost one is rebuilt rather than repaired. | Third-party, with push checks of ours | Ansible from [Gitea](https://about.gitea.com/); [Gitea Actions](https://docs.gitea.com/usage/actions/overview) runs the checks and the deploys  |
+| **Policy checks** | The platform's rules written as checks that run on every push, and drills that prove each check can fail. A push the rules refuse never lands. | Ours, run by third-party | our checks and drills, run by Gitea Actions and Gitea's push hooks |
+| **Documentation** | Every document in every repository built into one searchable site, with an index of documents and of which document cites which. | Third-party | [MkDocs](https://www.mkdocs.org/), rebuilt every 15 minutes by the scheduler |
+| **A knowledge base and local models** | The same documents loaded where a person or an agent can ask questions of them, answered by a model that runs on our own hardware. | Third-party | [Open WebUI](https://openwebui.com/) and [Ollama](https://ollama.com/) on a GPU machine |
+| **A work board** | Every piece of work, who owns it, what done means, and the record of what happened. | Ours today; third-party next | our board service today; [Gitea Issues](https://docs.gitea.com/usage/issue-pull-request-templates) once its migration has been proved twice |
+| **Agents at work** | AI agents build and run the platform beside people, each its own user and identity, held to written rules that their tools enforce. | Third-party, with hooks of ours | [Claude Code](https://www.anthropic.com/claude-code), its hooks ours ([the practice](patterns/the-practice/README.md), [the dev box](patterns/dev-box/README.md)) |
+
+### Built here, then replaced
+
+Some ideas we first built ourselves. Once a maintained project did the same job, ours went: a part only we can
+operate is a part only we can fix. What each was, and what took its place:
+
+| Idea | What we built first | What replaced it | State |
+|---|---|---|---|
+| Checks that find a failure and reach a person | about seventy shell checks and a probe service of our own | Prometheus rules, blackbox_exporter, Alertmanager to chat | done |
+| Secrets delivered to each service | a wrapper around the people's password store and a generator that wrote each service's environment file | OpenBao, read by its agent on every server with the service's own certificate | done but the last deletions |
+| Recurring and on-demand jobs | one shell runner of seventy-six jobs and a run door on every server | Windmill as the one place to run, Ansible playbooks as the one body of each job | most moved; the deploys and restores left |
+| Deploys | a deploy hook and a deploy script per application | Gitea Actions in each application's own repository | each route has its workflow |
+| The catalogue | our own catalogue database (24 tables) and a service that served it | NetBox, loaded from the declarations | done |
+| DNS records | zone templates and scripts per DNS host | OctoDNS, writing from the catalogue | done |
+| A document index and search | our own index service and search over every repository | MkDocs for the site, Open WebUI over the same documents | done |
+| The work board | our own board service, about 11,000 lines | Gitea Issues | migration rehearsed, not yet moved |
+| A service's identity | bearer badges issued by a service of ours | step-ca certificates whose name is `application@environment` | the last badges being retired |
+
+The idea stays ours where no project holds it: the rules themselves (written as checks, run by Gitea Actions), the
+loader from declarations into the catalogue, the sign-in extension, the file store and the mail service above.
 
 ## Before building on it
 
