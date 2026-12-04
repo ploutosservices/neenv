@@ -254,11 +254,10 @@ non-production environment.
 
 ## What is still open
 
-- **Departure, export and deletion have no written procedure.** Nothing here yet says how a tenant leaves, how its
-  data is handed over, or how it is deleted. Because the file store keeps no tenant, both start from each
-  application's own list of the tenant's files; what happens to a file two tenants share is undecided.
-- **Restoring one tenant.** Backups are taken per store, not per tenant. Restoring one tenant's data without rolling
-  back the others in the same pooled database or bucket is not written.
+- **Departure, export and deletion** are written in [Retention and a tenant's departure](../retention/README.md),
+  which says what of them is not yet built.
+- **Restoring one tenant.** Backups are taken per store, not per tenant; one shared database's restore is written in
+  [Restoring one tenant](../restore-one-tenant/README.md), and the other stores have none yet.
 - **Most databases rely on the application.** In a pooled database every query must filter by tenant. One store
   guards its rows in the database itself, with PostgreSQL row-level security on every table; it costs query plans (a
   reader that must scan everything is given its own role that bypasses the policy, read-only). That store's guard is

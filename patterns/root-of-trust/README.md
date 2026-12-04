@@ -306,8 +306,7 @@ order across clients; this one covers revocation and what a rotation does to it.
   its own check.
 - **The root is not on dedicated offline hardware.** Moving it to a hardware token or an air-gapped machine,
   and what that would cost in the yearly list signing, is not decided.
-- **What happens when the root key is stolen**, end to end, belongs to a pattern on incidents that is not yet
-  written.
+- **What happens when the root key is stolen** is in [Incidents](../incidents/README.md).
 - **The edge that admits people does not check the issuer.** It trusts the root, so a service certificate sent
   with its own intermediate builds a valid chain to the root there. Today such a certificate is refused only
   because the edge holds no revocation list for the service CA (`unable to get certificate CRL`): an accident of

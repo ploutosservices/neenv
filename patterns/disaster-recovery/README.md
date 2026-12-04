@@ -177,7 +177,7 @@ ARM: exactly the off-site read and the restore failed, for a wrong password, as 
   capability.
 - **Six of twenty-two artefacts are present but not proven by a restore** in the daily job, the two router exports among
   them.
-- **Restoring one tenant without the others** is not built: the copies are per store, and a store holds many tenants.
+- **Restoring one tenant without the others** is written for one shared database in [Restoring one tenant](../restore-one-tenant/README.md); the copies stay per store, and the other stores have no such restore yet.
 - **Agent succession.** An agent cannot open a person's mail; a person hands it the secrets.
 - **Keeping by count on the twin** lets a flood of false snapshots push real ones out; keeping by time is not built.
 - **The succession gaps** listed under break-glass.
