@@ -161,4 +161,5 @@ are: [time_sync](collection/roles/time_sync/README.md) (patterns/time) and
 [monthly_patch](collection/roles/monthly_patch/README.md) (patterns/patching, the monthly half) and
 [node_exporter](collection/roles/node_exporter/README.md) (patterns/capacity) and
 [ca_trust](collection/roles/ca_trust/README.md) (patterns/root-of-trust, every machine's half) and
-[blackbox_exporter](collection/roles/blackbox_exporter/README.md) (patterns/watching-and-logs, the black-box probes).
+[blackbox_exporter](collection/roles/blackbox_exporter/README.md) (patterns/watching-and-logs, the black-box probes) and
+[ssh_certs](collection/roles/ssh_certs/README.md) (patterns/root-of-trust, the SSH half).

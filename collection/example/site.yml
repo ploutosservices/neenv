@@ -38,6 +38,14 @@
     - role: ca_trust
       when: ca_trust_fingerprints | default([]) | length > 0
 
+# Runs once ssh_certs_password_command says how the controller reads your CA provisioner's password.
+- name: Every machine proves its name with an SSH certificate, and admits only listed principals (patterns/root-of-trust)
+  hosts: managed
+  become: true
+  roles:
+    - role: ssh_certs
+      when: ssh_certs_password_command | default('') | length > 0
+
 # The machines in [probers] probe your doors; Prometheus says what each one probes.
 - name: The black-box probes, judging each door's answer (patterns/watching-and-logs)
   hosts: probers

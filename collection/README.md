@@ -15,6 +15,7 @@ The roles arrive one at a time. Each names the pattern it implements; the patter
 | [node_exporter](roles/node_exporter/README.md) | [capacity](../patterns/capacity/README.md) |
 | [ca_trust](roles/ca_trust/README.md) | [root-of-trust](../patterns/root-of-trust/README.md), every machine's half |
 | [blackbox_exporter](roles/blackbox_exporter/README.md) | [watching-and-logs](../patterns/watching-and-logs/README.md), the black-box probes |
+| [ssh_certs](roles/ssh_certs/README.md) | [root-of-trust](../patterns/root-of-trust/README.md), the SSH half |
 
 Try it: copy `example/`, replace the machines in `inventory.ini`, and run
 `ansible-playbook site.yml` from that directory.

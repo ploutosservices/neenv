@@ -1,0 +1,248 @@
+---
+# roles/ssh_certs (neenv patterns/root-of-trust, the SSH half). SSH certificates are not X.509: the CA signs them
+# with its own SSH host and user keys. Signing runs on the controller; the machine only presents and trusts.
+
+# ── What the certificate should say ──────────────────────────────────────────────────────────────────────────────────
+# A renewal rendered before the root exists fails only at its next run, so the converge refuses first.
+- name: The step root is in place (ssh_certs_root)
+  stat:
+    path: "{{ ssh_certs_root }}"
+  register: _step_root_present
+
+- name: Refuse without the step root or a way to read the provisioner password
+  assert:
+    that:
+      - _step_root_present.stat.exists
+      - ssh_certs_password_command | length > 0
+    fail_msg: >-
+      {{ ssh_certs_root }} missing on {{ inventory_hostname }} (run roles/ca_trust first), or
+      ssh_certs_password_command is empty.
+
+- name: The host's ed25519 key
+  slurp:
+    src: "{{ ssh_certs_key }}.pub"
+  register: _shc_pub
+
+- name: The machine's names in DNS (each suffix it has a name under)
+  delegate_to: localhost
+  become: false
+  command: getent hosts {{ inventory_hostname }}{{ item }}
+  loop: "{{ ssh_certs_name_suffixes }}"
+  register: _shc_names
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: The principals
+  set_fact:
+    _shc_principals: >-
+      {{ ([inventory_hostname] + (_shc_names.results | default([]) | selectattr('rc', 'equalto', 0)
+          | map(attribute='item') | map('regex_replace', '^(.*)$', inventory_hostname ~ '\1') | list)
+          + ssh_certs_extra_principals)
+         | unique | sort }}
+
+# ── What it says now ─────────────────────────────────────────────────────────────────────────────────────────────────
+- name: The current certificate, if any (its type, the end of its life, its principals, its key)
+  # One line per field, read by awk: ssh-keygen -L is the format.
+  shell: |
+    c={{ ssh_certs_key }}-cert.pub
+    [ -s "$c" ] || exit 0
+    ssh-keygen -L -f "$c" | awk '
+      /Type:/        { if ($0 ~ /host certificate/) print "type host" }
+      /Public key:/  { print "key " $NF }
+      /Valid: from/  { print "until " $NF }
+      /Principals:/  { p=1; next }
+      p && /^[ \t]+[^ \t:]+$/ { printf "principal %s\n", $1; next }
+      p              { p=0 }'
+  register: _shc_cur
+  changed_when: false
+  check_mode: false
+
+- name: The host key's fingerprint
+  command: ssh-keygen -l -f {{ ssh_certs_key }}.pub
+  register: _shc_fp
+  changed_when: false
+  check_mode: false
+
+- name: Does it need signing?
+  vars:
+    _lines: "{{ _shc_cur.stdout_lines }}"
+    _cur_principals: "{{ _lines | select('match', '^principal ') | map('regex_replace', '^principal ', '') | sort | list }}"
+    _until: "{{ (_lines | select('match', '^until ') | map('regex_replace', '^until ', '') | list + ['']) | first }}"
+    _cur_key: "{{ (_lines | select('match', '^key ') | map('regex_replace', '^key ', '') | list + ['']) | first }}"
+    _days_left: >-
+      {{ ((_until | to_datetime('%Y-%m-%dT%H:%M:%S')) - (ansible_date_time.iso8601[:19] | to_datetime('%Y-%m-%dT%H:%M:%S'))).days
+         if _until else -1 }}
+  set_fact:
+    _shc_sign: >-
+      {{ 'type host' not in _lines
+         or _cur_principals != _shc_principals
+         or _cur_key != _shc_fp.stdout.split()[1]
+         or (_days_left | int) < ssh_certs_renew_days }}
+
+# ── Sign on the controller ───────────────────────────────────────────────────────────────────────────────────────────
+- name: Sign the host key
+  when: _shc_sign | bool
+  block:
+    - name: A private work directory on the controller
+      delegate_to: localhost
+      become: false
+      tempfile:
+        state: directory
+      register: _shc_tmp
+      check_mode: false
+
+    - name: The host key, on the controller
+      delegate_to: localhost
+      become: false
+      copy:
+        content: "{{ _shc_pub.content | b64decode }}"
+        dest: "{{ _shc_tmp.path }}/host.pub"
+        mode: '0600'
+      check_mode: false
+
+    - name: The provisioner password
+      delegate_to: localhost
+      become: false
+      command: "{{ ssh_certs_password_command }}"
+      register: _shc_pw
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: step ssh certificate --host --sign
+      delegate_to: localhost
+      become: false
+      command:
+        argv: >-
+          {{ ['step', 'ssh', 'certificate', '--host', '--sign', '--force',
+              '--ca-url', ssh_certs_ca_url, '--root', ssh_certs_root,
+              '--provisioner', ssh_certs_provisioner,
+              '--provisioner-password-file', '/dev/stdin']
+             + (_shc_principals | map('regex_replace', '^', '--principal=') | list)
+             + [inventory_hostname, _shc_tmp.path ~ '/host.pub'] }}
+        stdin: "{{ _shc_pw.stdout }}"
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: The certificate, on the host
+      copy:
+        src: "{{ _shc_tmp.path }}/host-cert.pub"
+        dest: "{{ ssh_certs_key }}-cert.pub"
+        owner: root
+        group: root
+        mode: '0644'
+      when: not ansible_check_mode
+      notify: reload ssh
+
+  always:
+    - name: The work directory is removed
+      delegate_to: localhost
+      become: false
+      file:
+        path: "{{ _shc_tmp.path }}"
+        state: absent
+      when: _shc_tmp.path is defined
+      check_mode: false
+
+- name: Report a signing that check mode skipped
+  debug:
+    msg: "{{ inventory_hostname }} would be signed for {{ _shc_principals | join(', ') }}"
+  when: ansible_check_mode and (_shc_sign | bool)
+  changed_when: true
+
+# ── sshd presents it ─────────────────────────────────────────────────────────────────────────────────────────────────
+# Each drop-in is tested with sshd -t before any reload; one sshd refuses is taken back, so a bad converge never
+# locks the controller out.
+- name: sshd presents the certificate
+  block:
+    - name: The drop-in
+      copy:
+        content: "# Managed by Ansible (roles/ssh_certs): this machine proves its own name with your CA's certificate.\nHostCertificate {{ ssh_certs_key }}-cert.pub\n"
+        dest: "/etc/ssh/sshd_config.d/{{ ssh_certs_prefix }}-host-cert.conf"
+        owner: root
+        group: root
+        mode: '0644'
+      notify: reload ssh
+
+    - name: sshd accepts its whole configuration
+      command: /usr/sbin/sshd -t
+      changed_when: false
+      when: not ansible_check_mode
+  rescue:
+    - name: A configuration sshd refuses is taken back before any reload
+      file:
+        path: "/etc/ssh/sshd_config.d/{{ ssh_certs_prefix }}-host-cert.conf"
+        state: absent
+    - name: Fail
+      fail:
+        msg: "sshd -t refused the configuration with the certificate drop-in; it was removed and ssh was not reloaded."
+
+# ── People's and jobs' certificates ──────────────────────────────────────────────────────────────────────────────────
+- name: The CA's user key, as the CA publishes it
+  delegate_to: localhost
+  become: false
+  run_once: true
+  uri:
+    url: "{{ ssh_certs_ca_url }}/ssh/roots"
+    # Verified against the controller's system store, not ssh_certs_root: while a CA presents a cross-signed chain
+    # during a root change, Python's OpenSSL takes the first matching intermediate and does not try the other, where
+    # step (Go) builds through either.
+    return_content: true
+  register: _shc_roots
+  check_mode: false
+
+- name: The user CA key on the host
+  copy:
+    content: "{{ ssh_certs_user_ca_key_type }} {{ _shc_roots.json.userKey[0] }}\n"
+    dest: "/etc/ssh/{{ ssh_certs_prefix }}_user_ca.pub"
+    owner: root
+    group: root
+    mode: '0644'
+  notify: reload ssh
+
+- name: The principals directory
+  file:
+    path: /etc/ssh/principals
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Each account's principals (the only accounts that admit a certificate)
+  copy:
+    content: "{{ item.value | join('\n') }}\n"
+    dest: "/etc/ssh/principals/{{ item.key }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ ssh_certs_user_principals | dict2items }}"
+
+- name: sshd trusts the user CA
+  block:
+    - name: The drop-in
+      copy:
+        content: |
+          # Managed by Ansible (roles/ssh_certs). A user certificate from your CA is admitted to an account only for
+          # the principals listed in that account's file; an account with no file, root included, admits none.
+          # Keys in authorized_keys work as before.
+          TrustedUserCAKeys /etc/ssh/{{ ssh_certs_prefix }}_user_ca.pub
+          AuthorizedPrincipalsFile /etc/ssh/principals/%u
+        dest: "/etc/ssh/sshd_config.d/{{ ssh_certs_prefix }}-user-ca.conf"
+        owner: root
+        group: root
+        mode: '0644'
+      notify: reload ssh
+
+    - name: sshd accepts its whole configuration
+      command: /usr/sbin/sshd -t
+      changed_when: false
+      when: not ansible_check_mode
+  rescue:
+    - name: A configuration sshd refuses is taken back before any reload
+      file:
+        path: "/etc/ssh/sshd_config.d/{{ ssh_certs_prefix }}-user-ca.conf"
+        state: absent
+    - name: Fail
+      fail:
+        msg: "sshd -t refused the user-CA drop-in; it was removed and ssh was not reloaded."

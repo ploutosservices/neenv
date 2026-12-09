@@ -1,0 +1,35 @@
+---
+# roles/ssh_certs (neenv patterns/root-of-trust, the SSH half): every machine proves its own name with an SSH host
+# certificate from your CA, and admits a person's or a job's SSH certificate only for the principals listed per
+# account. Signing happens on the CONTROLLER with the CA's provisioner; no machine holds a signing credential.
+
+# Your step-ca, and the ONE root certificate it chains to (step --root refuses a bundle). roles/ca_trust writes the
+# first root of its file to the path below.
+ssh_certs_ca_url: https://ca.home.arpa:9000
+ssh_certs_root: /usr/local/share/ca-certificates/local-root-ca.crt
+# The provisioner that signs host certificates, and a command run ON THE CONTROLLER that prints its password on
+# stdout (your password manager's CLI). The password is passed to step on stdin and never logged. The role refuses
+# while this is empty.
+ssh_certs_provisioner: admin
+ssh_certs_password_command: ""
+
+# The certificate names the MACHINE only: its inventory name, plus <name><suffix> for each suffix below under which
+# DNS answers for it (looked up on the controller), plus any extra names given. A role or service name is a DNS alias
+# of the machine's name, so moving a role re-signs nothing.
+ssh_certs_name_suffixes: []        # e.g. [".site-a.example.internal", ".tunnel.example.internal"]
+ssh_certs_extra_principals: []
+# A certificate is re-signed when it is missing, names other principals, belongs to another key, or has fewer days
+# left than this (step-ca's host certificates live a year by default; an expired one is a refused ssh).
+ssh_certs_renew_days: 60
+ssh_certs_key: /etc/ssh/ssh_host_ed25519_key
+
+# The names of what the role writes: /etc/ssh/sshd_config.d/<prefix>-host-cert.conf, <prefix>-user-ca.conf and
+# /etc/ssh/<prefix>_user_ca.pub.
+ssh_certs_prefix: local
+
+# THE USER CA: sshd trusts the CA's user key, and an account admits a certificate only for the principals in
+# /etc/ssh/principals/<account>. This map is the whole list (account: [principals]); an account not in it, root
+# included, admits no certificate. Keys in authorized_keys work as before.
+ssh_certs_user_principals: {}
+# The key type of the CA's user key; step-ca's /ssh/roots serves the key without it (its default keys are P-256).
+ssh_certs_user_ca_key_type: ecdsa-sha2-nistp256
