@@ -19,6 +19,8 @@ The roles arrive one at a time. Each names the pattern it implements; the patter
 | [dns](roles/dns/README.md) | [names](../patterns/names/README.md), the private zones |
 | [restic](roles/restic/README.md) | [recovery-targets](../patterns/recovery-targets/README.md), the machine's half |
 | [docker](roles/docker/README.md) | [segmentation](../patterns/segmentation/README.md), the container host |
+| [common](roles/common/README.md) | [incidents](../patterns/incidents/README.md), every machine's baseline |
+| [automation_user](roles/automation_user/README.md) | [incidents](../patterns/incidents/README.md), the one account that does work |
 
 Try it: copy `example/`, replace the machines in `inventory.ini`, and run
 `ansible-playbook site.yml` from that directory.

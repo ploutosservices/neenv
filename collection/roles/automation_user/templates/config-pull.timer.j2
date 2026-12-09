@@ -1,0 +1,16 @@
+[Unit]
+Description=Every few minutes — this machine follows origin
+
+[Timer]
+# THE CLONES' ONE PULLER. Two concurrent pulls of one clone both fail, even with nothing new, so jobs do not pull
+# for themselves; this cadence IS how stale a job's code can be after a push.
+OnCalendar={{ automation_user_pull_calendar }}
+# Every machine asking the code host for the same repositories on the same second is a self-inflicted thundering
+# herd. Spread them at a fixed per-machine offset, so each machine's interval stays the same.
+RandomizedDelaySec={{ automation_user_pull_spread }}
+FixedRandomDelay=true
+# A machine that was off when the mark passed pulls when it comes back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

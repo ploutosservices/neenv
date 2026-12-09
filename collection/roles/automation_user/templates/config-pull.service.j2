@@ -1,0 +1,16 @@
+[Unit]
+Description=Follow origin in this machine's clones (neenv roles/automation_user)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ automation_user_name }}
+Group={{ automation_user_name }}
+ExecStart=/usr/local/sbin/config-pull.sh
+# The clones are the only thing this touches.
+ProtectSystem=strict
+ReadWritePaths={{ automation_user_clones | map(attribute='dest') | join(' ') }}
+ProtectHome=false
+NoNewPrivileges=true
+PrivateTmp=true

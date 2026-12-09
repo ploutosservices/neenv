@@ -1,0 +1,53 @@
+---
+# roles/common (neenv patterns/incidents, every machine's baseline): who may log in and how, the tools every
+# session expects, a journal that survives a death, and the small settings a machine otherwise gets from whichever
+# installer made it.
+
+# root's authorized_keys: whole lines (options such as from="..." included), the file generated in full, so a key
+# removed here leaves every machine. Empty leaves the file alone.
+common_root_authorized_keys: []
+
+# The person who administers the machines by hand. Where their home exists, their authorized_keys is generated in
+# full from common_admin_authorized_keys and their sudo is declared, so the grant survives a rebuild instead of
+# living in a file someone typed once.
+common_admin_user: ""
+common_admin_authorized_keys: []
+common_admin_sudo: true
+# Undeclared grants of the same thing, removed where the admin's sudo is declared: cloud-init writes its own at
+# first boot and a rebuild rewrites it, so two declarations of one grant drift apart.
+common_admin_retired_sudoers: [90-cloud-init-users]
+
+common_packages:
+  - curl
+  - bind9-dnsutils     # dig, host; "dnsutils" is only a virtual name on Debian 13, so apt reports changed every run
+  - ethtool
+  - git
+  - htop
+  - jq
+  - lsof
+  - mtr
+  - nmap
+  - parted
+  - rsync
+  - tcpdump
+  - tmux
+  - traceroute
+  - unzip
+  - vim
+  - xxd
+
+common_locale: en_US.UTF-8          # ssh passes LANG; a locale named but not generated makes perl warn on every command
+
+common_journal_max_use: 200M        # the persistent journal's cap, so a small disk never fills with logs
+
+# A static resolver: when set, resolv.conf names it alone and systemd-resolved and dhcpcd are told to leave it be.
+common_dns_server: ""
+
+common_masked_units: []             # units this machine must not run (a listener nothing here uses answers for nobody)
+
+common_sshd_max_startups: ""        # e.g. "100:30:200" on an internet-facing sshd, where bots fill the default queue
+common_ssh_tcp_forwarding: false    # a jump host
+
+# glibc ranks private IPv6 (fc00::/7) above IPv4, so a name with an AAAA and a ULA route is dialled over IPv6 and
+# misses every IPv4-only grant. RFC 6724's own table puts it below IPv4.
+common_ipv4_before_private_ipv6: true

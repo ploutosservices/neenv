@@ -1,0 +1,265 @@
+---
+# roles/common (neenv patterns/incidents, every machine's baseline).
+
+# ── Who may log in ─────────────────────────────────────────────────────────────────────────────────────────────────
+# Whole files, deliberately: an append cannot retire, and retiring is the point. A key left in a list for weeks after
+# its device was retired is the common case, not the rare one.
+- name: root's authorized_keys, generated in full
+  copy:
+    content: |
+      # Managed by Ansible (roles/common): a key removed from common_root_authorized_keys leaves this machine.
+      {% for k in common_root_authorized_keys %}
+      {{ k }}
+      {% endfor %}
+    dest: /root/.ssh/authorized_keys
+    owner: root
+    group: root
+    mode: '0600'
+  when: common_root_authorized_keys | length > 0
+
+- name: Does the admin have a home here
+  stat:
+    path: "/home/{{ common_admin_user }}"
+  register: _common_admin_home
+  when: common_admin_user | length > 0
+
+- name: The admin's .ssh
+  file:
+    path: "/home/{{ common_admin_user }}/.ssh"
+    state: directory
+    owner: "{{ common_admin_user }}"
+    group: "{{ common_admin_user }}"
+    mode: '0700'
+  when: common_admin_user | length > 0 and _common_admin_home.stat.exists
+
+- name: The admin's authorized_keys, generated in full
+  copy:
+    content: |
+      # Managed by Ansible (roles/common): a key removed from common_admin_authorized_keys leaves this machine.
+      {% for k in common_admin_authorized_keys %}
+      {{ k }}
+      {% endfor %}
+    dest: "/home/{{ common_admin_user }}/.ssh/authorized_keys"
+    owner: "{{ common_admin_user }}"
+    group: "{{ common_admin_user }}"
+    mode: '0600'
+  when: common_admin_user | length > 0 and _common_admin_home.stat.exists
+
+# `visudo -cf` gates the write: a malformed sudoers file locks every sudo on the machine.
+- name: The admin's sudo, declared rather than hand-placed (it must survive a rebuild)
+  copy:
+    content: |
+      # Managed by Ansible (roles/common).
+      {{ common_admin_user }} ALL=(ALL) NOPASSWD:ALL
+    dest: "/etc/sudoers.d/{{ common_admin_user }}"
+    owner: root
+    group: root
+    mode: '0440'
+    validate: 'visudo -cf %s'
+  when: common_admin_user | length > 0 and _common_admin_home.stat.exists and common_admin_sudo | bool
+
+- name: Undeclared copies of the same grant, removed
+  file:
+    path: "/etc/sudoers.d/{{ item }}"
+    state: absent
+  loop: "{{ common_admin_retired_sudoers }}"
+  when: common_admin_user | length > 0 and _common_admin_home.stat.exists and common_admin_sudo | bool
+
+# ── sshd: keys only, declared ──────────────────────────────────────────────────────────────────────────────────────
+# Images disagree (`yes` on some cloud images, `without-password` or `prohibit-password` elsewhere): three spellings
+# of two policies, none declared. A policy true by accident on an internet-facing machine is not a policy.
+- name: No password logins over ssh
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PasswordAuthentication'
+    line: 'PasswordAuthentication no'
+  notify: restart sshd
+
+- name: root over ssh by key only
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PermitRootLogin'
+    line: 'PermitRootLogin prohibit-password'
+    validate: 'sshd -t -f %s'
+  notify: restart sshd
+
+# sshd's default MaxStartups 10:30:100 drops new connections at random once 10 are mid-login. A public :22 is scanned
+# continuously, so the queue sits full and sshd drops your own scheduled jobs with the bots; ours finish in under a
+# second, so a deeper queue lets them through.
+- name: sshd's unauthenticated-connection queue (internet-facing machines)
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?MaxStartups'
+    line: "MaxStartups {{ common_sshd_max_startups }}"
+    validate: 'sshd -t -f %s'
+  notify: restart sshd
+  when: common_sshd_max_startups | length > 0
+
+- name: TCP forwarding on a jump host
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^AllowTcpForwarding'
+    line: 'AllowTcpForwarding yes'
+  notify: restart sshd
+  when: common_ssh_tcp_forwarding | bool
+
+# ── The tools and the locale every session expects ─────────────────────────────────────────────────────────────────
+- name: Standard packages
+  apt:
+    name: "{{ common_packages }}"
+    state: present
+    update_cache: yes
+    cache_valid_time: 3600   # without it every run refreshes the lists and reports changed
+
+- name: The locale every session arrives with
+  community.general.locale_gen:
+    name: "{{ common_locale }}"
+    state: present
+
+# ── A machine that dies leaves a journal to read ───────────────────────────────────────────────────────────────────
+# /var/log/journal can exist and never be populated (no machine-id directory under it), so journald runs volatile
+# and a crash leaves nothing. Declared, and capped.
+- name: journald.conf.d
+  file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: journald keeps its journal across boots
+  copy:
+    dest: /etc/systemd/journald.conf.d/persistent.conf
+    content: |
+      # Ansible-managed (roles/common): a machine that dies must leave a journal to read.
+      [Journal]
+      Storage=persistent
+      SystemMaxUse={{ common_journal_max_use }}
+    mode: "0644"
+  register: _common_journald
+
+- name: The journal directory journald persists into
+  file:
+    path: /var/log/journal
+    state: directory
+    owner: root
+    group: systemd-journal
+    mode: "2755"
+
+- name: Apply it and flush the runtime journal to disk
+  shell: systemctl restart systemd-journald && journalctl --flush
+  when: _common_journald is changed
+
+# ── The configuration names machines, not cloud-init ───────────────────────────────────────────────────────────────
+# cloud-init restores the hostname from its CACHED instance data on every boot, so editing its seed changes nothing
+# and a renamed machine quietly renames itself back.
+- name: Does this machine run cloud-init
+  stat:
+    path: /etc/cloud/cloud.cfg.d
+  register: _common_cloud_cfg
+
+- name: cloud-init never rewrites the hostname
+  copy:
+    dest: /etc/cloud/cloud.cfg.d/99_preserve_hostname.cfg
+    content: |
+      # Ansible-managed (roles/common): the configuration names machines, cloud-init does not.
+      preserve_hostname: true
+    mode: "0644"
+  when: _common_cloud_cfg.stat.exists
+
+# ── A static resolver ──────────────────────────────────────────────────────────────────────────────────────────────
+- name: systemd-resolved stopped and disabled
+  service:
+    name: systemd-resolved
+    state: stopped
+    enabled: no
+  when: common_dns_server | length > 0
+  ignore_errors: yes   # absent on most servers
+
+- name: systemd-resolved's drop-ins removed
+  file:
+    path: /etc/systemd/resolved.conf.d
+    state: absent
+  when: common_dns_server | length > 0
+
+- name: dhcpcd leaves resolv.conf alone
+  lineinfile:
+    path: /etc/dhcpcd.conf
+    line: 'nohook resolv.conf'
+    create: no
+  notify: restart dhcpcd
+  when: common_dns_server | length > 0
+  failed_when: false   # no dhcpcd here
+
+- name: resolv.conf, a file and not a symlink
+  copy:
+    dest: /etc/resolv.conf
+    mode: '0644'
+    follow: no
+    content: |
+      nameserver {{ common_dns_server }}
+  when: common_dns_server | length > 0
+
+# ── No unit that fails for want of hardware ────────────────────────────────────────────────────────────────────────
+- name: The units this machine declares it does not run
+  systemd:
+    name: "{{ item }}"
+    masked: yes
+    state: stopped
+  loop: "{{ common_masked_units }}"
+
+# A hardware watcher with no hardware fails, and a failed unit latches `degraded` until someone resets it.
+- name: openipmi masked in a virtual machine
+  systemd:
+    name: openipmi
+    masked: yes
+  when: ansible_facts.get('virtualization_type') in ['kvm', 'vmware', 'xen', 'lxc', 'container']
+  ignore_errors: yes
+
+# DETECTED, never listed: smartd exits 17 (it finds no device) on a machine with SD or USB storage only, and is
+# exactly what you want on one with an NVMe drive. A read, so it runs under --check too.
+- name: Does this machine have a SMART-capable device
+  command: smartctl --scan
+  register: _common_smart
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# smartctl itself must have answered: where the package is absent it prints nothing, which is not "no device".
+- name: smartmontools masked where there is no device to watch
+  systemd:
+    name: smartmontools.service
+    masked: yes
+    state: stopped
+  when: _common_smart.rc == 0 and (_common_smart.stdout | trim) == ""
+  ignore_errors: yes
+
+- name: Any latched smartmontools failure cleared there
+  shell: |
+    if systemctl is-failed --quiet smartmontools.service; then
+      systemctl reset-failed smartmontools.service; echo cleared
+    fi
+  register: _common_smart_reset
+  changed_when: "'cleared' in _common_smart_reset.stdout"
+  when: _common_smart.rc == 0 and (_common_smart.stdout | trim) == ""
+
+# ── IPv4 stays the default once private IPv6 exists ────────────────────────────────────────────────────────────────
+# A file naming any precedence replaces glibc's whole table, so every row of RFC 6724's is listed. `-6` still forces
+# IPv6.
+- name: gai.conf — IPv4 before private IPv6 (RFC 6724 table)
+  copy:
+    dest: /etc/gai.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by Ansible (roles/common). RFC 6724's table:
+      # private IPv6 (fc00::/7) ranks below IPv4, so IPv4 is used unless a command says -6.
+      precedence  ::1/128       50
+      precedence  ::/0          40
+      precedence  ::ffff:0:0/96 35
+      precedence  2002::/16     30
+      precedence  2001::/32      5
+      precedence  fc00::/7       3
+      precedence  ::/96          1
+      precedence  fec0::/10      1
+      precedence  3ffe::/16      1
+  when: common_ipv4_before_private_ipv6 | bool

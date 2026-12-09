@@ -1,0 +1,183 @@
+---
+# roles/automation_user (neenv patterns/incidents, the one account that does work).
+
+- name: Refuse a clone without its read key
+  assert:
+    that: automation_user_clones | rejectattr('key', 'defined') | list | length == 0
+    fail_msg: every entry of automation_user_clones needs repo, dest and key (a file under ~/.ssh).
+
+- name: git (a fresh minimal machine lacks it; the clones need it)
+  apt:
+    name: git
+    state: present
+    update_cache: yes
+    cache_valid_time: 3600
+  when: automation_user_clones | length > 0
+
+- name: The account
+  user:
+    name: "{{ automation_user_name }}"
+    shell: /bin/bash
+    home: "{{ automation_user_home }}"
+    create_home: yes
+    state: present
+
+- name: ~/.ssh
+  file:
+    path: "{{ automation_user_home }}/.ssh"
+    state: directory
+    owner: "{{ automation_user_name }}"
+    group: "{{ automation_user_name }}"
+    mode: '0700'
+
+# `diff: no` IS NOT COSMETIC. The content IS the credential, so any run carrying --diff would print it into a
+# terminal or a transcript. Compare digests when you need to know whether a value moved.
+- name: Its private keys
+  copy:
+    content: "{{ item.content }}\n"
+    dest: "{{ automation_user_home }}/.ssh/{{ item.file }}"
+    owner: "{{ automation_user_name }}"
+    group: "{{ automation_user_name }}"
+    mode: '0600'
+  loop: "{{ automation_user_private_keys }}"
+  loop_control:
+    label: "{{ item.file }}"
+  diff: no
+  no_log: true
+
+- name: known_hosts (no trust on first use)
+  copy:
+    src: "{{ automation_user_known_hosts_file }}"
+    dest: "{{ automation_user_home }}/.ssh/known_hosts"
+    owner: "{{ automation_user_name }}"
+    group: "{{ automation_user_name }}"
+    mode: '0644'
+  when: automation_user_known_hosts_file | length > 0
+
+# The whole file, deliberately: an append cannot retire a key, and retiring is the point.
+- name: authorized_keys, generated in full
+  copy:
+    content: |
+      {% for k in automation_user_authorized_keys %}
+      {{ k }}
+      {% endfor %}
+    dest: "{{ automation_user_home }}/.ssh/authorized_keys"
+    owner: "{{ automation_user_name }}"
+    group: "{{ automation_user_name }}"
+    mode: '0600'
+  when: automation_user_authorized_keys | length > 0
+
+- name: Passwordless sudo, validated before it lands (a malformed sudoers file locks every sudo on the machine)
+  copy:
+    content: "{{ automation_user_name }} ALL=(ALL) NOPASSWD: ALL\n"
+    dest: "/etc/sudoers.d/{{ automation_user_name }}"
+    owner: root
+    group: root
+    mode: '0440'
+    validate: visudo -cf %s
+  when: automation_user_sudo | bool
+
+- name: The account's groups
+  user:
+    name: "{{ automation_user_name }}"
+    groups: "{{ automation_user_groups }}"
+    append: yes
+  when: automation_user_groups | length > 0
+
+- name: The people who read its files and its journal
+  user:
+    name: "{{ item }}"
+    groups: ["{{ automation_user_name }}", systemd-journal]
+    append: yes
+  loop: "{{ automation_user_people }}"
+
+- name: Never in a forbidden group
+  shell: |
+    if id -nG {{ automation_user_name | quote }} | grep -qw {{ item | quote }}; then
+      gpasswd -d {{ automation_user_name | quote }} {{ item | quote }}; echo REMOVED
+    fi
+  loop: "{{ automation_user_forbidden_groups }}"
+  register: _au_forbidden
+  changed_when: "'REMOVED' in _au_forbidden.stdout"
+
+# READ AS THE ACCOUNT, NOT AS ROOT. The clone belongs to the account and this play becomes root, so a bare `git -C`
+# here is refused with "detected dubious ownership" wherever sudo does not pass SUDO_UID: silently on most machines
+# and loudly on one.
+- name: Each clone's commit before this run (so "changed" means the clone MOVED)
+  command: su - {{ automation_user_name }} -c "git -C {{ item.dest | quote }} rev-parse HEAD"
+  loop: "{{ automation_user_clones }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  register: _au_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Clone or update, as the account, with the read key pinned
+  vars:
+    _gs: >-
+      ssh -i {{ automation_user_home }}/.ssh/{{ item.0.key }} -o StrictHostKeyChecking=yes
+      -o UserKnownHostsFile={{ automation_user_home }}/.ssh/known_hosts
+  shell: |
+    if [ -d {{ item.0.dest | quote }}/.git ]; then
+      su - {{ automation_user_name }} -c {{ ('GIT_SSH_COMMAND=' ~ (_gs | quote) ~ ' git -C ' ~ (item.0.dest | quote) ~ ' pull --ff-only --quiet') | quote }}
+    else
+      su - {{ automation_user_name }} -c {{ ('mkdir -p ' ~ (item.0.dest | dirname | quote)) | quote }}
+      su - {{ automation_user_name }} -c {{ ('GIT_SSH_COMMAND=' ~ (_gs | quote) ~ ' git clone --quiet ' ~ (item.0.repo | quote) ~ ' ' ~ (item.0.dest | quote)) | quote }}
+    fi
+    su - {{ automation_user_name }} -c {{ ('git -C ' ~ (item.0.dest | quote) ~ ' config core.sshCommand ' ~ (_gs | quote)) | quote }}
+    # The LAST line is the commit this machine ended on: the task says changed only when HEAD moved.
+    su - {{ automation_user_name }} -c {{ ('git -C ' ~ (item.0.dest | quote) ~ ' rev-parse HEAD') | quote }}
+  args:
+    executable: /bin/bash
+  loop: "{{ automation_user_clones | zip(_au_before.results) | list }}"
+  loop_control:
+    label: "{{ item.0.dest }}"
+  register: _au_clone
+  changed_when: _au_clone.stdout_lines[-1] != (item.1.stdout | default('', true) | trim)
+
+# THE FILE IS THE POINT, so assert it rather than trusting the clone.
+- name: The files the jobs read are there
+  stat:
+    path: "{{ item.dest }}/{{ item.path }}"
+  loop: "{{ automation_user_required_files }}"
+  register: _au_required
+
+- name: Refuse a machine whose clones lack a file the jobs read
+  assert:
+    # under --check the pull has not run, so a machine not yet cloned is not refused
+    that: item.stat.exists or ansible_check_mode
+    fail_msg: "{{ item.item.dest }}/{{ item.item.path }} is absent after the pull."
+    quiet: yes
+  loop: "{{ _au_required.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+
+# THE CLONES FOLLOW ORIGIN ON A CLOCK, not on the luck of a dispatched job.
+- name: The pull script
+  template:
+    src: config-pull.sh.j2
+    dest: /usr/local/sbin/config-pull.sh
+    owner: root
+    group: root
+    mode: '0755'
+  when: automation_user_clones | length > 0
+
+- name: The pull unit and timer
+  template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [config-pull.service, config-pull.timer]
+  notify: restart the pull timer
+  when: automation_user_clones | length > 0
+
+- name: The pull timer, enabled
+  systemd:
+    name: config-pull.timer
+    enabled: yes
+    state: started
+    daemon_reload: yes
+  when: automation_user_clones | length > 0

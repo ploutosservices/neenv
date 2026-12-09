@@ -1,0 +1,42 @@
+---
+# roles/automation_user (neenv patterns/incidents, the one account that does work): the account every scheduled job
+# and every configuration run arrives as, its keys, its sudo, and the clones it runs code from, kept on origin by a
+# timer rather than by the luck of the last job.
+
+automation_user_name: automation
+automation_user_home: "/home/{{ automation_user_name }}"
+
+# Its private keys, one file each under ~/.ssh, mode 0600: {file: <name>, content: <the key, from Ansible vault>}.
+# Give the WRITER and the READER separate keys on separate accounts at your code host: a collaborator grant SETS the
+# level, so one read grant on a shared account can quietly take write away from the jobs that push.
+automation_user_private_keys: []      # e.g. [{file: id_ed25519_service, content: "{{ vault_service_key }}"}]
+
+# Who may log in as it: whole lines of authorized_keys, the file generated in full, so a key removed here leaves.
+automation_user_authorized_keys: []
+
+# A known_hosts file on the CONTROLLER copied to ~/.ssh/known_hosts, so the account's ssh never trusts on first use.
+automation_user_known_hosts_file: ""  # e.g. "{{ playbook_dir }}/files/known_hosts"
+
+automation_user_sudo: true            # passwordless sudo (the configuration arrives as this account and becomes root)
+
+# Groups it joins. systemd-journal makes its journal reads explicit: on a machine with a volatile journal
+# (/run/log/journal is group-only) a non-member reads an EMPTY journal and `journalctl -q` hides why.
+automation_user_groups: [systemd-journal]
+
+# Groups it must never be in. docker membership is root-equivalent; held on some machines and not others, it makes
+# `docker ps 2>/dev/null` return an empty list on the have-nots, which looks exactly like "nothing deployed".
+automation_user_forbidden_groups: [docker]
+
+# People who read its files and its journal: each joins the account's group and systemd-journal.
+automation_user_people: []
+
+# The clones it runs code from, each read with a read-only key and followed by the pull timer:
+# {repo: <ssh URL>, dest: <absolute path>, key: <a file under ~/.ssh>}. The key is pinned on the clone
+# (core.sshCommand), so a bare `git pull` works and no credential appears in a script.
+automation_user_clones: []
+automation_user_pull_calendar: "*:0/5"   # how stale a job's code may be after a push
+automation_user_pull_spread: 240          # seconds; machines spread at a fixed per-machine offset
+
+# Files that must exist in a clone after the pull (relative to its dest): a clone that "succeeded" against an empty
+# or moved repository fails here instead of at the first job that reads it.
+automation_user_required_files: []        # e.g. [{dest: /home/automation/shared, path: cmdb/placement.yaml}]

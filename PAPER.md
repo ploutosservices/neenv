@@ -169,4 +169,6 @@ are: [time_sync](collection/roles/time_sync/README.md) (patterns/time) and
 [ssh_certs](collection/roles/ssh_certs/README.md) (patterns/root-of-trust, the SSH half) and
 [dns](collection/roles/dns/README.md) (patterns/names, the private zones) and
 [restic](collection/roles/restic/README.md) (patterns/recovery-targets, the machine's half) and
-[docker](collection/roles/docker/README.md) (patterns/segmentation, the container host).
+[docker](collection/roles/docker/README.md) (patterns/segmentation, the container host) and
+[common](collection/roles/common/README.md) (patterns/incidents, every machine's baseline) and
+[automation_user](collection/roles/automation_user/README.md) (patterns/incidents, the one account that does work).

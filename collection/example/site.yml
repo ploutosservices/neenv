@@ -1,5 +1,17 @@
 ---
 # ansible-playbook -i inventory.ini site.yml   (from collection/example; roles are found in ../roles)
+- name: Every machine's baseline, keys generated from lists (patterns/incidents)
+  hosts: managed
+  become: true
+  roles:
+    - common
+
+- name: The one account that does work, its keys and the clones it runs from (patterns/incidents)
+  hosts: managed
+  become: true
+  roles:
+    - automation_user
+
 - name: Time on every machine (patterns/time)
   hosts: managed
   become: true

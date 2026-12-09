@@ -1,0 +1,8 @@
+---
+- name: restart the pull timer
+  # restarted, not only reloaded: a changed OnCalendar on a running timer otherwise stays on the old schedule until
+  # the next boot.
+  systemd:
+    name: config-pull.timer
+    state: restarted
+    daemon_reload: yes

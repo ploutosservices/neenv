@@ -1,0 +1,36 @@
+#!/bin/bash
+# config-pull.sh — this machine follows origin, on a clock, without anybody deciding to.
+# Managed by Ansible (neenv roles/automation_user).
+#
+# Every scheduled job runs code out of these clones. Pulled only by a configuration run or as a side effect of a
+# job, a machine's code is as fresh as its last job, and a machine with no scheduled jobs never pulls at all.
+#
+# NOT A MERGE. `--ff-only` refuses a clone that has diverged or carries local modifications, loudly, and leaves it
+# alone: a clone somebody edited is a finding to report, never something for a timer to paper over at 3am.
+#
+# Runs as the automation account; the read key is pinned on each repository (core.sshCommand), so no credential
+# appears here.
+set -uo pipefail
+
+rc=0
+for repo in{% for c in automation_user_clones %} {{ c.dest }}{% endfor %}; do
+    name=$(basename "$repo")
+    if [ ! -d "$repo/.git" ]; then
+        echo "config-pull: $repo is not a clone — skipped (roles/automation_user creates it)"
+        continue
+    fi
+    before=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo '?')
+    if out=$(git -C "$repo" pull --ff-only --quiet 2>&1); then
+        after=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo '?')
+        if [ "$before" = "$after" ]; then
+            echo "config-pull: $name already at $after"
+        else
+            echo "config-pull: $name $before -> $after"
+        fi
+    else
+        # Loud and specific: this clone has something in it that origin does not.
+        echo "config-pull: $name REFUSED at $before — ${out//$'\n'/ ; }"
+        rc=1
+    fi
+done
+exit $rc
