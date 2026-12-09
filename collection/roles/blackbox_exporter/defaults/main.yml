@@ -1,0 +1,56 @@
+---
+# roles/blackbox_exporter (neenv patterns/watching-and-logs): the black-box probes. WHAT is probed, from where and with
+# which owner is Prometheus's scrape configuration; this role owns HOW a probe judges an answer: the modules.
+blackbox_port: 9115
+
+# The networks whose addresses the prober may answer on, as CIDRs (your server and management networks), as for
+# node_exporter: a prober answers a scrape with what it found, so it is a map of your doors.
+blackbox_trusted_cidrs: []
+# Addresses inside those networks that belong to something else on this machine (a private listener of the proxy).
+blackbox_exclude_addresses: []
+# The tunnel interface whose address is always trusted, matched by interface rather than by CIDR.
+blackbox_wg_interface: wg0
+# true on the machine whose own Prometheus scrapes the prober on loopback. Anywhere else a prober with no trusted
+# address is refused: a prober nobody can scrape is never asked.
+blackbox_scraped_locally: false
+
+# The modules, written into /etc/prometheus/blackbox.yml as given (keys are module names). The three below follow no
+# redirect (a 301 is not the answer the check asked for), verify TLS against the system trust store (which carries
+# your root: roles/ca_trust), and ask over IPv4 first. Replace or extend them; blackbox's own config check runs
+# before the exporter is restarted.
+blackbox_modules:
+  # A door that must answer 200, and nothing else.
+  http_200:
+    prober: http
+    timeout: 15s
+    http:
+      preferred_ip_protocol: ip4
+      follow_redirects: false
+      valid_status_codes: [200]
+  # A verified TLS handshake (SNI = the probed name); exposes probe_ssl_earliest_cert_expiry for a days-left rule.
+  tls_cert:
+    prober: tcp
+    timeout: 10s
+    tcp:
+      preferred_ip_protocol: ip4
+      tls: true
+  # The certificate an SMTP server presents after STARTTLS, reached the way a mail client reaches it.
+  smtp_starttls_cert:
+    prober: tcp
+    timeout: 10s
+    tcp:
+      preferred_ip_protocol: ip4
+      query_response:
+        - expect: "^220"
+        - send: "EHLO blackbox.probe"
+        - expect: "^250[ -]STARTTLS"
+        - send: "STARTTLS"
+        - expect: "^220"
+        - starttls: true
+        - send: "QUIT"
+
+# Header values a module presents (a health token), one file each, read by blackbox per probe and never written into
+# blackbox.yml. Each item: {name: <file name>, value: <the secret>}; a module names the file under
+# http.http_headers.<Header>.files. Give the value from your secret store, never in this file.
+blackbox_header_files: []
+blackbox_header_files_dir: /etc/prometheus/blackbox

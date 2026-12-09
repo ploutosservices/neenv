@@ -37,3 +37,10 @@
   roles:
     - role: ca_trust
       when: ca_trust_fingerprints | default([]) | length > 0
+
+# The machines in [probers] probe your doors; Prometheus says what each one probes.
+- name: The black-box probes, judging each door's answer (patterns/watching-and-logs)
+  hosts: probers
+  become: true
+  roles:
+    - blackbox_exporter

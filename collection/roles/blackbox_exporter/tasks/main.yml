@@ -1,0 +1,127 @@
+---
+# roles/blackbox_exporter (neenv patterns/watching-and-logs). A prober answers a scrape with what it found, so it is a
+# map of your doors exactly as node_exporter is a map of its machine: it answers only on loopback, its addresses
+# inside blackbox_trusted_cidrs, and the tunnel interface, chosen by construction.
+
+# ── WHERE IT MAY ANSWER ──────────────────────────────────────────────────────────────────────────────────────────────
+- name: This machine's addresses in each trusted network
+  set_fact:
+    blackbox_trusted_addrs: >-
+      {{ (blackbox_trusted_addrs | default([]))
+         + (ansible_all_ipv4_addresses | ansible.utils.ipaddr(item)) }}
+  loop: "{{ blackbox_trusted_cidrs }}"
+
+- name: The addresses blackbox_exporter may answer on
+  set_fact:
+    blackbox_bind_addresses: >-
+      {{ (['127.0.0.1']
+          + (blackbox_trusted_addrs | default([]) | reject('in', blackbox_exclude_addresses) | list)
+          + ([hostvars[inventory_hostname]['ansible_' + blackbox_wg_interface].ipv4.address]
+             if (hostvars[inventory_hostname]['ansible_' + blackbox_wg_interface].ipv4.address is defined) else [])
+         ) | unique }}
+
+# A prober nobody can scrape is a prober that is never asked: refuse rather than install one. Only the machine whose
+# own Prometheus scrapes it on loopback may be loopback-only.
+- name: A prober has an address Prometheus can reach
+  assert:
+    that: blackbox_scraped_locally | bool or (blackbox_bind_addresses | length) > 1
+    fail_msg: >-
+      {{ inventory_hostname }} holds no trusted address and no {{ blackbox_wg_interface }}
+      ({{ ansible_all_ipv4_addresses | join(', ') }}); Prometheus could not scrape a blackbox_exporter here.
+      Give the machine a trusted leg, set blackbox_scraped_locally, or do not make it a prober.
+
+# ── CONFIG BEFORE THE PACKAGE ────────────────────────────────────────────────────────────────────────────────────────
+# The Debian package starts the exporter on install with ARGS from /etc/default, which would be :9115 on every
+# address until the first restart. Both files are dpkg conffiles and apt keeps a file already there, so placing them
+# first means the exporter's first start is already the bound, configured one.
+- name: /etc/prometheus exists
+  file:
+    path: /etc/prometheus
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: blackbox_exporter arguments, bound to the chosen addresses
+  copy:
+    dest: /etc/default/prometheus-blackbox-exporter
+    content: |
+      # Managed by Ansible (roles/blackbox_exporter).
+      ARGS="--config.file=/etc/prometheus/blackbox.yml{% for a in blackbox_bind_addresses %} --web.listen-address={{ a }}:{{ blackbox_port }}{% endfor %}"
+    owner: root
+    group: root
+    mode: '0644'
+  notify: restart blackbox_exporter
+
+- name: blackbox_exporter modules (checked by blackbox itself once the package is in, below)
+  template:
+    src: blackbox.yml.j2
+    dest: /etc/prometheus/blackbox.yml
+    owner: root
+    group: root
+    mode: '0644'
+  notify: restart blackbox_exporter
+
+- name: Install prometheus-blackbox-exporter
+  apt:
+    name: prometheus-blackbox-exporter
+    state: present
+    update_cache: false
+
+- name: The modules load (blackbox's own config check)
+  command: prometheus-blackbox-exporter --config.check --config.file=/etc/prometheus/blackbox.yml
+  changed_when: false
+  check_mode: false
+
+# ── HEADER FILES ─────────────────────────────────────────────────────────────────────────────────────────────────────
+# Read per probe by blackbox, never put in blackbox.yml. root:prometheus 0640: the exporter runs as prometheus.
+- name: Header file directory
+  file:
+    path: "{{ blackbox_header_files_dir }}"
+    state: directory
+    owner: root
+    group: prometheus
+    mode: '0750'
+  when: blackbox_header_files | length > 0
+
+- name: Header files, one per value
+  diff: no   # the destination IS a credential
+  copy:
+    content: "{{ item.value }}"
+    dest: "{{ blackbox_header_files_dir }}/{{ item.name }}"
+    owner: root
+    group: prometheus
+    mode: '0640'
+  loop: "{{ blackbox_header_files }}"
+  loop_control: { label: "{{ item.name }}" }
+  no_log: true
+
+# ── BOOT ORDER ───────────────────────────────────────────────────────────────────────────────────────────────────────
+# A bind to a named address needs the address to exist; RestartSec keeps systemd from giving up while a late link
+# comes up.
+- name: blackbox_exporter systemd drop-in directory
+  file:
+    path: /etc/systemd/system/prometheus-blackbox-exporter.service.d
+    state: directory
+    mode: '0755'
+
+- name: blackbox_exporter waits for its addresses to exist
+  copy:
+    dest: /etc/systemd/system/prometheus-blackbox-exporter.service.d/bind-order.conf
+    content: |
+      [Unit]
+      After=network-online.target wg-quick@{{ blackbox_wg_interface }}.service
+      Wants=network-online.target
+
+      [Service]
+      RestartSec=5s
+    mode: '0644'
+  notify: restart blackbox_exporter
+
+- name: blackbox_exporter enabled and running
+  systemd:
+    name: prometheus-blackbox-exporter
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
