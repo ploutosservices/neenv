@@ -304,8 +304,9 @@ order across clients; this one covers revocation and what a rotation does to it.
 - **No OCSP.** Revocation is by list only.
 - **Java does not apply a trust anchor's name limit** (see the constrained-root pattern), so a Java client needs
   its own check.
-- **The root is not on dedicated offline hardware.** Moving it to a hardware token or an air-gapped machine,
-  and what that would cost in the yearly list signing, is not decided.
+- **The root is not on dedicated offline hardware, by the owner's ruling.** A hardware token or an air-gapped
+  machine for it is declined (2026-12-09): no offline root and no separate custody to remember
+  ([What comes next](../what-comes-next/README.md)).
 - **What happens when the root key is stolen** is in [Incidents](../incidents/README.md).
 - **The edge that admits people does not check the issuer.** It trusts the root, so a service certificate sent
   with its own intermediate builds a valid chain to the root there. Today such a certificate is refused only
