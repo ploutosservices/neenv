@@ -1,0 +1,17 @@
+---
+# roles/ca_trust (neenv patterns/root-of-trust): every machine trusts your root, and asserts it trusts exactly that.
+# The root certificates (public), one or more in one PEM file, in the order you list their fingerprints below.
+# The role refuses to run until this file holds a certificate and each has its fingerprint declared.
+ca_trust_roots_file: "{{ playbook_dir }}/files/roots.crt"
+# The SHA-256 fingerprint of every root in that file, in the file's order (openssl x509 -noout -fingerprint -sha256).
+# The trust store must hold exactly these. If the assert fails, do NOT edit this list to match a machine: find out
+# what put a different certificate there.
+ca_trust_fingerprints: []
+# The name each root gets in the system store: <prefix>.crt for the first, <prefix>-2.crt and on for the others.
+ca_trust_prefix: local-root-ca
+# A URL on your own CA (or any internal https service) that must verify against the store; empty skips the test.
+ca_trust_probe_url: ""
+# The intermediate certificate(s) a door that asks for a client certificate should name (public). Empty: no bundle.
+# Written beside the store, never into it: the store holds roots only.
+ca_trust_intermediates_file: ""
+ca_trust_client_bundle: /etc/ssl/local-client-ca.pem

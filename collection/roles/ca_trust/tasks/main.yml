@@ -1,0 +1,117 @@
+---
+# ca_trust — put your root certificate(s) in this machine's trust store, and prove it trusts exactly those.
+#
+# Separate from the CA itself on purpose: the CA ISSUES on one machine, every machine must TRUST. Rolled together,
+# the trust would arrive only where the issuer is installed.
+#
+# What is distributed is the root CERTIFICATE, which is public. The root KEY is kept offline and is on no disk
+# this role touches.
+#
+# THE FINGERPRINT IS THE CHECK, not the file name. A trust store is the one place where quietly accepting the wrong
+# file is catastrophic and silent: everything keeps working, for an attacker too. So the role reads back what the
+# machine trusts and asserts it.
+
+- name: The roots file exists
+  stat:
+    path: "{{ ca_trust_roots_file }}"
+  delegate_to: localhost
+  become: false
+  register: _ca_trust_file
+  check_mode: false
+
+- name: The roots, one per certificate in the roots file
+  set_fact:
+    _ca_trust_roots: "{{ (lookup('file', ca_trust_roots_file) if _ca_trust_file.stat.exists else '')
+                         | regex_findall('-----BEGIN CERTIFICATE-----[\\s\\S]*?-----END CERTIFICATE-----') }}"
+
+- name: Refused until the roots file holds certificates and every one has a fingerprint declared
+  assert:
+    that:
+      - _ca_trust_roots | length > 0
+      - _ca_trust_roots | length == ca_trust_fingerprints | length
+    fail_msg: >-
+      {{ ca_trust_roots_file }} holds {{ _ca_trust_roots | length }} certificate(s) and ca_trust_fingerprints lists
+      {{ ca_trust_fingerprints | length }}. Put your roots in the file and their SHA-256 fingerprints in the list,
+      in the same order.
+
+# One root per file: some clients (step CLI's --root among them) refuse a file holding more than one certificate.
+- name: The roots present, one file each
+  copy:
+    content: "{{ item }}\n"
+    dest: "/usr/local/share/ca-certificates/{{ ca_trust_prefix }}{{ '' if idx == 0 else '-' ~ (idx + 1) }}.crt"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ _ca_trust_roots }}"
+  loop_control: {index_var: idx, label: "root {{ idx + 1 }}"}
+  register: _ca_trust_root
+
+- name: No root file beyond the roots declared (a root removed from the list leaves the store)
+  file:
+    path: "/usr/local/share/ca-certificates/{{ ca_trust_prefix }}-{{ item }}.crt"
+    state: absent
+  loop: "{{ range(_ca_trust_roots | length + 1, 6) | list }}"
+  register: _ca_trust_root_gone
+
+- name: Rebuild the system trust store
+  command: update-ca-certificates --fresh
+  when: _ca_trust_root is changed or _ca_trust_root_gone is changed
+
+- name: The root files, in order
+  set_fact:
+    _ca_trust_paths: >-
+      {{ ['/usr/local/share/ca-certificates/' ~ ca_trust_prefix ~ '.crt']
+         + (range(2, _ca_trust_roots | length + 1) | map('string')
+            | map('regex_replace', '^', '/usr/local/share/ca-certificates/' ~ ca_trust_prefix ~ '-')
+            | map('regex_replace', '$', '.crt') | list) }}
+
+- name: Read back what is actually trusted, each root file in order
+  command:
+    argv: "{{ ['python3', '-I', '-c', _fp_prog] + _ca_trust_paths }}"
+  vars:
+    _fp_prog: |
+      import subprocess, sys
+      for p in sys.argv[1:]:
+          out = subprocess.run(["openssl", "x509", "-in", p, "-noout", "-fingerprint", "-sha256"],
+                               capture_output=True, text=True, check=True).stdout
+          print(out.split("=", 1)[1].strip())
+  register: _ca_trust_fp
+  changed_when: false
+  check_mode: false   # a read: skipped under --check it would leave the assert below nothing to compare
+
+- name: The installed roots are exactly the declared roots
+  assert:
+    that: "_ca_trust_fp.stdout_lines == ca_trust_fingerprints"
+    fail_msg: >-
+      The trust store's roots are NOT the declared ones. Expected {{ ca_trust_fingerprints }}, found
+      {{ _ca_trust_fp.stdout_lines }}. Do not change the list to match: establish what installed a different CA.
+
+# The real test of a trust store is a call that fails without it: validate_certs stays true.
+- name: An internal https service verifies against the store, with nothing disabled
+  uri:
+    url: "{{ ca_trust_probe_url }}"
+    validate_certs: true
+  changed_when: false
+  when: ca_trust_probe_url | length > 0
+
+# A door that asks for a client certificate names the CAs in this bundle to the browser. A browser offers only a
+# certificate it can chain to a named CA, and leaves are signed by the intermediate, so the bundle names the
+# intermediate(s) and then the roots. Public certificates only, and not in the trust store.
+- name: Client-CA bundle, the intermediates then every root, for doors that ask for a certificate
+  copy:
+    content: "{{ lookup('file', ca_trust_intermediates_file) }}\n{{ _ca_trust_roots | join('\n') }}\n"
+    dest: "{{ ca_trust_client_bundle }}"
+    owner: root
+    group: root
+    mode: '0644'
+  when: ca_trust_intermediates_file | length > 0
+
+- name: The first intermediate in the bundle is a child of a declared root
+  shell: >-
+    openssl verify -no-CApath -no-CAstore -CAfile <(cat {{ _ca_trust_paths | join(' ') }})
+    <(sed -n '1,/-----END CERTIFICATE-----/p' {{ ca_trust_client_bundle }})
+  args:
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+  when: ca_trust_intermediates_file | length > 0

@@ -159,4 +159,5 @@ are: [time_sync](collection/roles/time_sync/README.md) (patterns/time) and
 [security_updates](collection/roles/security_updates/README.md) (patterns/patching, the nightly half) and
 [central_logs](collection/roles/central_logs/README.md) (patterns/central-logs) and
 [monthly_patch](collection/roles/monthly_patch/README.md) (patterns/patching, the monthly half) and
-[node_exporter](collection/roles/node_exporter/README.md) (patterns/capacity).
+[node_exporter](collection/roles/node_exporter/README.md) (patterns/capacity) and
+[ca_trust](collection/roles/ca_trust/README.md) (patterns/root-of-trust, every machine's half).

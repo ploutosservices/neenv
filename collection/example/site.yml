@@ -29,3 +29,11 @@
   become: true
   roles:
     - node_exporter
+
+# Runs once ca_trust_fingerprints names your roots (and files/roots.crt beside this playbook holds them).
+- name: Every machine trusts your root, and exactly your root (patterns/root-of-trust)
+  hosts: managed
+  become: true
+  roles:
+    - role: ca_trust
+      when: ca_trust_fingerprints | default([]) | length > 0

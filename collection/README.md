@@ -13,6 +13,7 @@ The roles arrive one at a time. Each names the pattern it implements; the patter
 | [central_logs](roles/central_logs/README.md) | [central-logs](../patterns/central-logs/README.md) |
 | [monthly_patch](roles/monthly_patch/README.md) | [patching](../patterns/patching/README.md), the monthly half |
 | [node_exporter](roles/node_exporter/README.md) | [capacity](../patterns/capacity/README.md) |
+| [ca_trust](roles/ca_trust/README.md) | [root-of-trust](../patterns/root-of-trust/README.md), every machine's half |
 
 Try it: copy `example/`, replace the machines in `inventory.ini`, and run
 `ansible-playbook site.yml` from that directory.
