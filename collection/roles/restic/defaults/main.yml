@@ -1,0 +1,26 @@
+---
+# roles/restic (neenv patterns/recovery-targets, the machine's half): restic on a machine that backs up, copies or
+# restores, with one password file per repository it touches, read from your password manager on the CONTROLLER.
+# The schedules that run restic are your scheduler's; this role only makes the machine ready for them.
+
+# The account the backup jobs run as; it owns the password files and initialises repositories.
+restic_owner: automation
+restic_dir: /etc/restic
+
+# A command run ON THE CONTROLLER that prints one password, given the item's name as its last argument (your password
+# manager's CLI). Each value is placed without being logged. Needed only when restic_repos is not empty.
+restic_password_command: ""        # e.g. "bw get password"
+# One entry per password this machine needs: {file: <name>, item: <the item's name in your password manager>}. The
+# file lands at <restic_dir>/<name>.pass, owned by restic_owner, mode 0400.
+restic_repos: []
+
+# The repositories THIS machine initialises when absent: {path: <repository>, file: <the password file's name>}.
+# Name each repository on one machine only (the one that produces into it), so two machines never race an init.
+restic_init: []                    # e.g. [{path: /mnt/nas/restic/app-a, file: app-a}]
+
+# A NAS that cannot run your distribution's dynamically linked restic is given upstream's static release, which the
+# machine that drives the NAS keeps here, checksum-pinned, as <restic_dir>/<restic_static_name>.
+restic_static_binary: false
+restic_static_name: restic-static
+restic_static_version: "0.20.0"
+restic_static_sha256: 0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7   # restic_<v>_linux_amd64.bz2

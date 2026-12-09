@@ -16,6 +16,9 @@ The roles arrive one at a time. Each names the pattern it implements; the patter
 | [ca_trust](roles/ca_trust/README.md) | [root-of-trust](../patterns/root-of-trust/README.md), every machine's half |
 | [blackbox_exporter](roles/blackbox_exporter/README.md) | [watching-and-logs](../patterns/watching-and-logs/README.md), the black-box probes |
 | [ssh_certs](roles/ssh_certs/README.md) | [root-of-trust](../patterns/root-of-trust/README.md), the SSH half |
+| [dns](roles/dns/README.md) | [names](../patterns/names/README.md), the private zones |
+| [restic](roles/restic/README.md) | [recovery-targets](../patterns/recovery-targets/README.md), the machine's half |
+| [docker](roles/docker/README.md) | [segmentation](../patterns/segmentation/README.md), the container host |
 
 Try it: copy `example/`, replace the machines in `inventory.ini`, and run
 `ansible-playbook site.yml` from that directory.

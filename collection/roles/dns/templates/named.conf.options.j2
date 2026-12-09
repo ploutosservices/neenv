@@ -1,0 +1,19 @@
+options {
+    directory "/var/cache/bind";
+    listen-on { any; };
+    listen-on-v6 { none; };
+{% if dns_forwarders | length > 0 %}
+    forwarders { {% for f in dns_forwarders %}{{ f }}; {% endfor %}};
+{% if dns_forward_only %}
+    forward only;
+{% endif %}
+{% endif %}
+    dnssec-validation {{ dns_dnssec_validation }};
+    allow-transfer { none; };
+    recursion yes;
+    allow-recursion {
+{% for c in dns_recursion_clients %}
+        {{ c }};
+{% endfor %}
+    };
+};

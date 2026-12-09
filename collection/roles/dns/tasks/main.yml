@@ -1,0 +1,157 @@
+---
+# roles/dns (neenv patterns/names, the private half). Bind9, primary for every private zone on every server; the
+# zone files are rendered or kept on the controller and checked before each lands. Nothing here edits a record.
+
+- name: Refuse without a zone to serve
+  assert:
+    that:
+      - dns_zones | length > 0
+    fail_msg: dns_zones is empty; name the private zones this server serves.
+
+# ── Bind9 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+- name: Is Bind9 installed already
+  stat:
+    path: /usr/sbin/named
+  register: _dns_named
+
+- name: Resolve through a forwarder until Bind9 is installed (bootstrap)
+  copy:
+    dest: /etc/resolv.conf
+    mode: '0644'
+    content: "nameserver {{ dns_forwarders[0] }}\n"
+  when:
+    - dns_resolve_locally
+    - dns_forwarders | length > 0
+    - not _dns_named.stat.exists
+
+- name: Install Bind9
+  apt:
+    name: bind9
+    state: present
+
+- name: named.conf includes the options and the zones
+  copy:
+    dest: /etc/bind/named.conf
+    owner: root
+    group: bind
+    mode: '0640'
+    content: |
+      include "/etc/bind/named.conf.options";
+      include "/etc/bind/named.conf.local";
+  notify: reload bind9
+
+- name: The options (forwarders, who may recurse, no transfers)
+  template:
+    src: named.conf.options.j2
+    dest: /etc/bind/named.conf.options
+    owner: root
+    group: bind
+    mode: '0640'
+  notify: reload bind9
+
+- name: One primary zone per name in dns_zones
+  template:
+    src: named.conf.local.j2
+    dest: /etc/bind/named.conf.local
+    owner: root
+    group: bind
+    mode: '0640'
+  notify: reload bind9
+
+# ── The zone files ─────────────────────────────────────────────────────────────────────────────────────────────────
+# Rendered once per run on the controller when dns_zone_render_command is set, else read from dns_zone_dir. Every
+# server gets the same files.
+- name: A scratch directory for the rendered zones (controller)
+  tempfile:
+    state: directory
+    prefix: zones-render-
+  register: _dns_render_dir
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+  changed_when: false
+  when: dns_zone_render_command | length > 0
+
+- name: Render the zone files (dns_zone_render_command, controller)
+  command: "{{ dns_zone_render_command }} {{ _dns_render_dir.path }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+  changed_when: false
+  when: dns_zone_render_command | length > 0
+
+- name: Deploy the zone files (named-checkzone before each lands)
+  copy:
+    src: "{{ (dns_zone_render_command | length > 0) | ternary(_dns_render_dir.path | default(''), dns_zone_dir) }}/{{ item }}.zone"
+    dest: /var/cache/bind/{{ item }}.zone
+    owner: bind
+    group: bind
+    mode: '0644'
+    validate: named-checkzone {{ item }} %s
+  loop: "{{ dns_zones }}"
+  notify: reload bind9
+
+- name: Remove the controller's scratch directory
+  file:
+    path: "{{ _dns_render_dir.path }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+  run_once: true
+  check_mode: false
+  changed_when: false
+  when: dns_zone_render_command | length > 0
+
+# A declaration-driven deploy creates and never retires, so a retired zone's file is removed by name.
+- name: Remove retired zone files
+  file:
+    path: /var/cache/bind/{{ item }}
+    state: absent
+  loop: "{{ dns_retired_zone_files }}"
+  notify: reload bind9
+
+# ── Resolve through itself ─────────────────────────────────────────────────────────────────────────────────────────
+# An empty /etc/NetworkManager left by a package is not NetworkManager; the unit is.
+- name: Is NetworkManager here
+  service_facts:
+
+- name: NetworkManager leaves resolv.conf alone
+  copy:
+    dest: /etc/NetworkManager/conf.d/no-dns.conf
+    mode: '0644'
+    content: |
+      [main]
+      dns=none
+  notify: reload NetworkManager
+  when:
+    - dns_resolve_locally
+    - ansible_facts.services['NetworkManager.service'] is defined
+
+- name: resolv.conf names the local Bind9
+  copy:
+    dest: /etc/resolv.conf
+    mode: '0644'
+    content: |
+      nameserver 127.0.0.1
+  when: dns_resolve_locally
+
+- name: Bind9 runs, and starts at boot
+  service:
+    name: named
+    state: started
+    enabled: true
+
+# ── A cloud server's firewall ──────────────────────────────────────────────────────────────────────────────────────
+- name: Is ufw here
+  stat:
+    path: /usr/sbin/ufw
+  register: _dns_ufw
+
+- name: Open :53 to the private networks (ufw only)
+  command: ufw allow from {{ item }} to any port 53
+  register: _dns_ufw_rule
+  changed_when: "'Rule added' in _dns_ufw_rule.stdout"
+  loop: "{{ dns_ufw_sources }}"
+  when: _dns_ufw.stat.exists

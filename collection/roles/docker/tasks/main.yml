@@ -1,0 +1,110 @@
+---
+# roles/docker (neenv patterns/segmentation, the container host).
+#
+# WATCH: a published port (`ports:`) inserts its own DNAT rules and so BYPASSES ufw. On a machine with a public
+# interface, publish to 127.0.0.1 or one named private address, never to 0.0.0.0.
+
+- name: Refuse an unknown architecture rather than write a wrong apt source
+  assert:
+    that: docker_apt_arch | length > 0
+    fail_msg: >-
+      ansible_architecture is '{{ ansible_architecture }}' and docker_apt_arch_map has no entry for it. Add its dpkg
+      name to docker_apt_arch_map; a guessed source installs nothing and reports the package as missing.
+
+# A source added by hand may name another Signed-By keyring than docker.sources below, and apt refuses both.
+- name: Remove a hand-made docker.list (docker.sources replaces it)
+  file:
+    path: /etc/apt/sources.list.d/docker.list
+    state: absent
+
+# FETCH, THEN COMPARE. get_url downloads nothing under --check and would compare an empty file with the keyring,
+# reporting a change on every check run, so real drift would look the same. The read runs in check mode too; copy
+# then reports a change only when the key on the machine differs from Docker's.
+- name: Docker's current apt key
+  uri:
+    url: "https://download.docker.com/linux/{{ docker_apt_distro }}/gpg"
+    return_content: true
+  register: _docker_gpg
+  check_mode: false
+  changed_when: false
+
+- name: Docker apt keyring
+  copy:
+    content: "{{ _docker_gpg.content }}"
+    dest: /usr/share/keyrings/docker-archive-keyring.asc
+    owner: root
+    group: root
+    mode: '0644'
+
+# deb822_repository needs python3-debian on the MACHINE. No cache refresh here, deliberately: a broken source this
+# role wrote on an earlier run would fail the refresh before the next task could correct it.
+- name: python3-debian
+  apt:
+    name: python3-debian
+    state: present
+    update_cache: no
+
+- name: Docker apt source (deb822; no apt-key needed)
+  deb822_repository:
+    name: docker
+    types: deb
+    uris: "https://download.docker.com/linux/{{ docker_apt_distro }}"
+    suites: "{{ docker_apt_suite }}"
+    components: stable
+    architectures: "{{ docker_apt_arch }}"
+    signed_by: /usr/share/keyrings/docker-archive-keyring.asc
+    state: present
+
+- name: Docker Engine and the compose plugin
+  apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+    update_cache: yes
+
+# This belongs to Docker: containers reach nothing off their bridge without it. The daemon turns it on when it
+# starts, which hides its absence until someone turns it off for another reason; declared here, it survives that.
+- name: IP forwarding on
+  sysctl:
+    name: net.ipv4.ip_forward
+    value: '1'
+    state: present
+    sysctl_file: /etc/sysctl.d/99-docker-forward.conf
+    reload: yes
+
+# Docker copies the machine's /etc/resolv.conf into a container ONCE, when it is created. Where a network daemon
+# writes that file at boot (DHCP on a workstation), a container created first gets an empty resolver for life, and
+# its health checks stay green. Ordering fixes it, and costs nothing where the file is static.
+- name: Drop-in directory for the docker unit
+  file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    mode: "0755"
+
+- name: Docker starts after the resolver exists
+  copy:
+    dest: /etc/systemd/system/docker.service.d/wait-for-resolver.conf
+    mode: "0644"
+    content: |
+      # Managed by roles/docker. Docker snapshots /etc/resolv.conf into each container at
+      # create and never re-reads it; starting before the network stack has written the file
+      # hands every container an empty resolver for life.
+      [Unit]
+      Wants=network-online.target
+      After=network-online.target networking.service NetworkManager-wait-online.service
+  register: _docker_resolver_dropin
+
+- name: systemd reload for the drop-in
+  systemd:
+    daemon_reload: true
+  when: _docker_resolver_dropin.changed
+
+- name: Docker enabled and running
+  systemd:
+    name: docker
+    enabled: true
+    state: started

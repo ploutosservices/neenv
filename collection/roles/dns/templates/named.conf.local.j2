@@ -1,0 +1,8 @@
+{# Every server is primary for every zone (dns_zones) from the same files; no server transfers a zone. #}
+{% for zone in dns_zones %}
+zone "{{ zone }}" {
+    type primary;
+    file "/var/cache/bind/{{ zone }}.zone";
+};
+
+{% endfor %}

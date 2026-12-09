@@ -1,0 +1,81 @@
+---
+# roles/restic (neenv patterns/recovery-targets, the machine's half). The package, a private directory of password
+# files read on the controller, the repositories this machine owns, and, where a NAS needs it, a static restic.
+
+- name: Refuse password files without a way to read them
+  assert:
+    that:
+      - restic_repos | length == 0 or restic_password_command | length > 0
+    fail_msg: restic_repos names passwords but restic_password_command is empty.
+
+- name: restic (the distribution's package)
+  apt:
+    name: restic
+    state: present
+
+- name: The password directory, the backup account's only
+  file:
+    path: "{{ restic_dir }}"
+    state: directory
+    owner: "{{ restic_owner }}"
+    group: "{{ restic_owner }}"
+    mode: "0700"
+
+- name: Read each repository password on the controller
+  delegate_to: localhost
+  become: false
+  command: "{{ restic_password_command }} '{{ item.item }}'"
+  loop: "{{ restic_repos }}"
+  register: _restic_pw
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Place each password file
+  copy:
+    dest: "{{ restic_dir }}/{{ item.item.file }}.pass"
+    content: "{{ item.stdout }}"
+    owner: "{{ restic_owner }}"
+    group: "{{ restic_owner }}"
+    mode: "0400"
+  loop: "{{ _restic_pw.results }}"
+  loop_control:
+    label: "{{ item.item.file }}"
+  no_log: true
+
+- name: Initialise the repositories this machine owns, when absent
+  become_user: "{{ restic_owner }}"
+  shell: |
+    set -eu
+    repo={{ item.path }}
+    [ -f "$repo/config" ] && { echo present; exit 0; }
+    mkdir -p "$repo"
+    RESTIC_REPOSITORY="$repo" RESTIC_PASSWORD_FILE={{ restic_dir }}/{{ item.file }}.pass restic init
+    echo created
+  loop: "{{ restic_init }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: _restic_init
+  changed_when: "'created' in _restic_init.stdout"
+
+- name: Upstream's static restic for a NAS (checksum-pinned)
+  when: restic_static_binary | bool
+  block:
+    - name: Fetch the release
+      get_url:
+        url: "https://github.com/restic/restic/releases/download/v{{ restic_static_version }}/restic_{{ restic_static_version }}_linux_amd64.bz2"
+        dest: "{{ restic_dir }}/restic_{{ restic_static_version }}_linux_amd64.bz2"
+        checksum: "sha256:{{ restic_static_sha256 }}"
+        owner: "{{ restic_owner }}"
+        mode: "0644"
+
+    - name: Unpack it beside the passwords
+      shell: |
+        set -eu
+        d={{ restic_dir }}; b=$d/{{ restic_static_name }}
+        bzip2 -dc $d/restic_{{ restic_static_version }}_linux_amd64.bz2 > $b.new
+        chmod 0755 $b.new
+        if cmp -s $b.new $b; then rm $b.new; echo same
+        else mv $b.new $b; chown {{ restic_owner }}: $b; echo new; fi
+      register: _restic_static
+      changed_when: "'new' in _restic_static.stdout"

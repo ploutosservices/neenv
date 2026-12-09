@@ -1,0 +1,33 @@
+---
+# roles/dns (neenv patterns/names, the private half): Bind9 on every DNS server, primary for every private zone from
+# the same zone files, resolving through itself, answering recursive questions only from private addresses and
+# forwarding everything else to public resolvers.
+
+# The zones every server serves. Each is a file <zone>.zone, checked by named-checkzone before it lands. The role
+# refuses while this is empty.
+dns_zones: []                      # e.g. [home.arpa, site-a.home.arpa]
+# Where the controller finds the zone files: a directory holding <zone>.zone for every zone above (zone files kept
+# in git) ...
+dns_zone_dir: "{{ playbook_dir }}/files/zones"
+# ... or a command run ONCE per run on the controller that writes them, given an empty scratch directory as its last
+# argument (an OctoDNS render from your catalogue, for example). When set, it replaces dns_zone_dir. A zone file
+# whose serial is made from its own bytes copies nothing on a run that changes nothing.
+dns_zone_render_command: ""        # e.g. "python3 /path/to/zones-render.py --url https://catalogue.example.internal --out"
+# Zone files to remove from every server: a zone dropped from dns_zones is not removed by dropping it; name it here.
+dns_retired_zone_files: []         # e.g. [old.home.arpa.zone]
+
+# Everything outside the private zones goes to these resolvers, and only to them.
+dns_forwarders: [1.1.1.1, 9.9.9.9]
+dns_forward_only: true
+# yes, no or auto. auto validates what the forwarders answer with the root's DNSSEC key.
+dns_dnssec_validation: auto
+# Who may ask a recursive question. Loopback and your private networks; never the internet.
+dns_recursion_clients: [127.0.0.1]  # e.g. [127.0.0.1, 192.0.2.0/24]
+
+# Each server resolves through itself: resolv.conf names 127.0.0.1, and NetworkManager (where it runs) is told to
+# leave resolv.conf alone. Before Bind9 is installed, the first forwarder answers, so the package can be fetched.
+dns_resolve_locally: true
+
+# Where ufw runs (a cloud server with a default-deny firewall), :53 is opened to these networks. A machine without
+# ufw is left alone.
+dns_ufw_sources: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]

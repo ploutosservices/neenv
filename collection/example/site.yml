@@ -46,6 +46,27 @@
     - role: ssh_certs
       when: ssh_certs_password_command | default('') | length > 0
 
+# The machines in [dns_servers] serve your private zones; files/zones/ beside this playbook holds <zone>.zone for each.
+- name: Every private zone on every DNS server, each server resolving through itself (patterns/names)
+  hosts: dns_servers
+  become: true
+  roles:
+    - role: dns
+      when: dns_zones | default([]) | length > 0
+
+# The machines in [backup] run your backup jobs; restic_repos says which passwords each one holds.
+- name: restic and its password files, ready for the backup jobs (patterns/recovery-targets)
+  hosts: backup
+  become: true
+  roles:
+    - restic
+
+- name: Docker Engine on the container hosts (patterns/segmentation)
+  hosts: containers
+  become: true
+  roles:
+    - docker
+
 # The machines in [probers] probe your doors; Prometheus says what each one probes.
 - name: The black-box probes, judging each door's answer (patterns/watching-and-logs)
   hosts: probers

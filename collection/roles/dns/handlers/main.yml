@@ -1,0 +1,11 @@
+---
+- name: reload bind9
+  service:
+    name: bind9
+    state: reloaded
+
+- name: reload NetworkManager
+  service:
+    name: NetworkManager
+    state: reloaded
+  ignore_errors: true

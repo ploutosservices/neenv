@@ -1,0 +1,17 @@
+---
+# roles/docker (neenv patterns/segmentation, the container host): Docker Engine and the compose plugin from
+# download.docker.com, on Debian or Ubuntu, amd64 or arm64.
+
+# Docker's apt archive is published per DISTRIBUTION and per SUITE, and both follow the machine: Ubuntu's suites are
+# under linux/ubuntu only, and asking linux/debian for one gets a 404 that apt reports as an unsigned repository.
+docker_apt_distro: "{{ ansible_distribution | lower }}"     # debian | ubuntu
+docker_apt_suite: "{{ ansible_distribution_release }}"      # trixie, noble, ...
+
+# The ARCHITECTURE follows the machine too. A source that declares only amd64 on an arm64 machine fails quietly: apt
+# reports the package as unavailable, not the source as wrong. The map is dpkg's naming, which is not uname's
+# (uname says aarch64, dpkg says arm64); an architecture not in it is refused rather than guessed.
+docker_apt_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+  armv7l: armhf
+docker_apt_arch: "{{ docker_apt_arch_map[ansible_architecture] | default('') }}"
