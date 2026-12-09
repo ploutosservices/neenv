@@ -140,6 +140,9 @@ How one layer is built well, with drills you can run yourself:
 - [Checks, not trust](patterns/checks-not-trust/README.md). Work judged where it lands: the push refuses a commit
   with no reason, a credential or a quiet wipe; the build refuses what no longer matches its source; and work is
   done only when its consumer says so.
+- [The first day](patterns/first-day/README.md). The first secret, the root key and the first administrator's
+  device, in the order they must exist: each credential stored before it is used, the root key on no disk, and a
+  device that makes its own key.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.
