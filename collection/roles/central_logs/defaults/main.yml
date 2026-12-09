@@ -1,0 +1,25 @@
+# roles/central_logs (neenv patterns/central-logs). Every server streams its journal to ONE receiver; a sender can add
+# to its copy and never change or delete it. The receiver is the machine with central_logs_receiver: true; every host
+# of the play uploads, the receiver included, through the same door.
+central_logs_receiver: false
+# The door's name and port as the senders dial it. nginx on the receiver holds TLS and admits only certificates whose
+# subject is a log sender's (patterns/central-logs, "The door is the web server"); this role does not configure nginx.
+central_logs_name: logs.home.arpa
+central_logs_url_port: 443
+# journal-remote listens here, loopback only, plain HTTP; nginx proxies to it.
+central_logs_port: 8361
+central_logs_dir: /var/log/journal/remote
+# Retention by size, for the whole store. At MaxUse the oldest file goes; KeepFree keeps the disk itself from filling.
+# Check that your systemd's journal-remote.conf manual page knows both keys: one that does not ignores them.
+central_logs_max_use: 200G
+central_logs_keep_free: 50G
+# The sender's certificate and key, made on the machine by your CA (patterns/root-of-trust). The key is 0640
+# root:<central_logs_upload_group>; journal-upload runs as a dynamic user and is given that group.
+central_logs_upload_cert: "/etc/identity/journal-{{ inventory_hostname_short }}/cert.pem"
+central_logs_upload_key: "/etc/identity/journal-{{ inventory_hostname_short }}/key.pem"
+central_logs_upload_group: journal-upload
+central_logs_trusted_ca_file: /etc/ssl/certs/ca-certificates.crt
+# The facts the pattern's alert rules read, written through node_exporter's textfile directory.
+central_logs_textfile_dir: /var/lib/prometheus/node_exporter
+# The name of the systemd drop-in files this role writes.
+central_logs_dropin: local

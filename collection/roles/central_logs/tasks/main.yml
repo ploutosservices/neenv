@@ -1,0 +1,146 @@
+---
+# roles/central_logs (neenv patterns/central-logs). Debian 13 or Ubuntu. One package carries both halves.
+- name: systemd-journal-remote installed (the receiver and the uploader)
+  apt:
+    name: systemd-journal-remote
+    state: present
+
+# ── THE RECEIVER ─────────────────────────────────────────────────────────────────────────────────────────────────────
+- name: Receiver
+  when: central_logs_receiver | bool
+  block:
+    - name: journal-remote.conf — one store, retention by size
+      copy:
+        dest: /etc/systemd/journal-remote.conf
+        content: |
+          # Managed by Ansible (roles/central_logs) — do not edit on the host.
+          [Remote]
+          Seal=false
+          SplitMode=none
+          MaxUse={{ central_logs_max_use }}
+          KeepFree={{ central_logs_keep_free }}
+        mode: '0644'
+      notify: restart journal-remote
+
+    # The store's directory is the unit's own (LogsDirectory=journal/remote): systemd creates it and owns it to the
+    # service user at every start, so a task here would fight it.
+
+    - name: Drop-in directories
+      file: {path: "/etc/systemd/system/{{ item }}.d", state: directory, mode: '0755'}
+      loop: [systemd-journal-remote.socket, systemd-journal-remote.service]
+
+    # The packaged socket listens on every address with TLS in journal-remote itself. Here nginx holds TLS and the
+    # caller's certificate, so journal-remote listens on loopback in plain HTTP.
+    - name: The socket on loopback
+      copy:
+        dest: "/etc/systemd/system/systemd-journal-remote.socket.d/{{ central_logs_dropin }}.conf"
+        content: |
+          # Managed by Ansible (roles/central_logs). nginx in front; never on a public address.
+          [Socket]
+          ListenStream=
+          ListenStream=127.0.0.1:{{ central_logs_port }}
+        mode: '0644'
+      notify: restart journal-remote
+
+    # SplitMode=none writes ONE journal, so --output names a file (a directory is refused: "output must be a file").
+    - name: Plain HTTP from the socket, into the one store
+      copy:
+        dest: "/etc/systemd/system/systemd-journal-remote.service.d/{{ central_logs_dropin }}.conf"
+        content: |
+          # Managed by Ansible (roles/central_logs).
+          [Service]
+          ExecStart=
+          ExecStart=/usr/lib/systemd/systemd-journal-remote --listen-http=-3 --output={{ central_logs_dir }}/remote.journal
+        mode: '0644'
+      notify: restart journal-remote
+
+    - name: The socket is enabled and listening
+      systemd: {name: systemd-journal-remote.socket, enabled: true, state: started, daemon_reload: true}
+
+    # WHO IS HEARD: the senders of the last 15 minutes and the store's size, every 5 minutes, as textfile facts
+    # (the pattern's central-logs.yml judges them).
+    - name: The facts script
+      copy: {src: central-logs-facts, dest: /usr/local/sbin/central-logs-facts, mode: '0755'}
+
+    - name: The facts service and timer
+      copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: '0644'
+      loop:
+        - name: central-logs-facts.service
+          content: |
+            # Managed by Ansible (roles/central_logs).
+            [Unit]
+            Description=Central logs: who was heard, and the store's size, as node_exporter facts
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/central-logs-facts {{ central_logs_dir }} {{ central_logs_textfile_dir }}/central-logs.prom
+        - name: central-logs-facts.timer
+          content: |
+            # Managed by Ansible (roles/central_logs).
+            [Unit]
+            Description=Central logs facts every 5 minutes
+            [Timer]
+            OnBootSec=2min
+            OnUnitActiveSec=5min
+            [Install]
+            WantedBy=timers.target
+      loop_control: {label: "{{ item.name }}"}
+
+    - name: The facts timer runs
+      systemd: {name: central-logs-facts.timer, enabled: true, state: started, daemon_reload: true}
+
+# ── EVERY HOST, THE RECEIVER TOO: THE UPLOADER ──────────────────────────────────────────────────────────────────────
+# The receiver ships its own journal through its own door, so the store holds every server and one judge covers all.
+- name: The group that may read the sender's key
+  group: {name: "{{ central_logs_upload_group }}", system: true}
+
+- name: The sender's certificate and key are on the machine (made by your CA; patterns/root-of-trust)
+  stat: {path: "{{ item }}"}
+  register: central_logs_identity
+  loop: ["{{ central_logs_upload_cert }}", "{{ central_logs_upload_key }}"]
+
+- name: Refuse to configure an uploader with no identity
+  assert:
+    that: central_logs_identity.results | map(attribute='stat.exists') | min
+    fail_msg: "no sender certificate or key at {{ central_logs_upload_cert }} / {{ central_logs_upload_key }}"
+  when: not ansible_check_mode
+
+- name: journal-upload.conf — the receiver by name, this machine's certificate
+  copy:
+    dest: /etc/systemd/journal-upload.conf
+    content: |
+      # Managed by Ansible (roles/central_logs) — do not edit on the host.
+      [Upload]
+      # The port is written out: with none, journal-upload dials 19532, its own default.
+      URL=https://{{ central_logs_name }}:{{ central_logs_url_port }}
+      ServerKeyFile={{ central_logs_upload_key }}
+      ServerCertificateFile={{ central_logs_upload_cert }}
+      TrustedCertificateFile={{ central_logs_trusted_ca_file }}
+    mode: '0644'
+  notify: restart journal-upload
+
+- name: Drop-in directory
+  file: {path: /etc/systemd/system/systemd-journal-upload.service.d, state: directory, mode: '0755'}
+
+# DynamicUser cannot be put in a group by name beforehand; SupplementaryGroups is how it reads the key. journal-upload
+# exits when the receiver does not answer, so it is restarted for ever, never given up on.
+- name: The uploader reads its key and keeps trying
+  copy:
+    dest: "/etc/systemd/system/systemd-journal-upload.service.d/{{ central_logs_dropin }}.conf"
+    content: |
+      # Managed by Ansible (roles/central_logs).
+      [Unit]
+      After=network-online.target
+      Wants=network-online.target
+      StartLimitIntervalSec=0
+      [Service]
+      SupplementaryGroups={{ central_logs_upload_group }}
+      Restart=always
+      RestartSec=30
+    mode: '0644'
+  notify: restart journal-upload
+
+- name: The uploader is enabled and running
+  systemd: {name: systemd-journal-upload.service, enabled: true, state: started, daemon_reload: true}

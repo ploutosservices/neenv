@@ -11,3 +11,9 @@
   become: true
   roles:
     - security_updates
+
+- name: Every server's journal, copied to one store as it is written (patterns/central-logs)
+  hosts: managed
+  become: true
+  roles:
+    - central_logs

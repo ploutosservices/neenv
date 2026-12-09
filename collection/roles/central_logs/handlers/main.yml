@@ -1,0 +1,9 @@
+---
+- name: restart journal-remote
+  systemd: {name: systemd-journal-remote.socket, state: restarted, daemon_reload: true}
+  listen: restart journal-remote
+- name: restart journal-remote service
+  systemd: {name: systemd-journal-remote.service, state: restarted}
+  listen: restart journal-remote
+- name: restart journal-upload
+  systemd: {name: systemd-journal-upload.service, state: restarted, daemon_reload: true}
