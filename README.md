@@ -134,6 +134,9 @@ How one layer is built well, with drills you can run yourself:
 - [Moving a store of record](patterns/moving-a-store/README.md). An application's books moved to another engine
   with no replica: one recorded state, writes closed at the one connection point, every row compared, a boot guard
   in every service, and the cheap way back closed at the first write.
+- [Watching and logs](patterns/watching-and-logs/README.md). Every check in one shape and judged stale when it
+  stops, every alert with an owner and a first step, a dead-man alert, silences with reasons, and an audit of who
+  reached the secrets.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.
