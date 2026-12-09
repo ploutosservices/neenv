@@ -1,0 +1,18 @@
+---
+# roles/node_exporter (neenv patterns/capacity): the machine's facts as metrics, answering only where a scraper is.
+# The networks whose addresses the exporter may answer on, as CIDRs (your server and management networks). An
+# address on any other network (a device LAN, a container bridge, a public address) is never bound. Empty: the
+# exporter answers on loopback and the WireGuard interface only, and the play says so.
+node_exporter_trusted_cidrs: []
+# One address or name to bind instead of the set above (a cloud machine reached over its tunnel name).
+node_exporter_listen_address: ""
+# The tunnel interface whose address is always trusted, matched by interface rather than by CIDR.
+node_exporter_wg_interface: wg0
+node_exporter_port: 9100
+# Textfile directories: the first is yours (the time_sync and central_logs roles write there), the second is the
+# one Debian's prometheus-node-exporter-collectors write to (pending updates, reboot-required, SMART, NVMe).
+node_exporter_textfile_dirs:
+  - /var/lib/prometheus/node_exporter
+  - /var/lib/prometheus/node-exporter
+# Who may write the first directory (the account your scheduled checks run as).
+node_exporter_textfile_owner: root

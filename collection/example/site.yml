@@ -23,3 +23,9 @@
   become: true
   roles:
     - monthly_patch
+
+- name: The machine's facts as metrics, answering only where a scraper is (patterns/capacity)
+  hosts: managed
+  become: true
+  roles:
+    - node_exporter

@@ -1,0 +1,124 @@
+---
+# roles/node_exporter (neenv patterns/capacity). The exporter serves no credential, but it serves a map of the
+# machine (names, interfaces, filesystems, mounts, process counts, uptime), so it answers only on the networks
+# where a scraper lives, chosen by construction: loopback, the addresses inside node_exporter_trusted_cidrs, and
+# the tunnel interface. Everything else is outside the set without an exclusion list to maintain.
+- name: Install prometheus-node-exporter
+  apt:
+    name: prometheus-node-exporter
+    state: present
+    update_cache: false
+
+- name: Your textfile directory
+  file:
+    path: "{{ node_exporter_textfile_dirs[0] }}"
+    state: directory
+    owner: "{{ node_exporter_textfile_owner }}"
+    group: "{{ node_exporter_textfile_owner }}"
+    mode: "0755"
+
+- name: This machine's addresses in each trusted network
+  set_fact:
+    node_exporter_trusted_addrs: >-
+      {{ (node_exporter_trusted_addrs | default([]))
+         + (ansible_all_ipv4_addresses | ansible.utils.ipaddr(item)) }}
+  loop: "{{ node_exporter_trusted_cidrs }}"
+  when: not (node_exporter_listen_address | default(''))
+
+- name: The addresses node_exporter may answer on
+  set_fact:
+    node_exporter_bind_addresses: >-
+      {{ [node_exporter_listen_address] if (node_exporter_listen_address | default(''))
+         else ((['127.0.0.1']
+                + (node_exporter_trusted_addrs | default([]))
+                + ([hostvars[inventory_hostname]['ansible_' + node_exporter_wg_interface].ipv4.address]
+                   if (hostvars[inventory_hostname]['ansible_' + node_exporter_wg_interface].ipv4.address is defined)
+                   else [])
+               ) | unique) }}
+
+# A machine with no trusted address answers on loopback only. It is announced rather than asserted, so the other
+# roles on that machine still run.
+- name: WARN — no trusted address here, node_exporter answers on loopback only
+  debug:
+    msg: >-
+      {{ inventory_hostname }} holds no address in node_exporter_trusted_cidrs
+      ({{ ansible_all_ipv4_addresses | join(', ') }}); node_exporter binds 127.0.0.1 only.
+  when:
+    - not (node_exporter_listen_address | default(''))
+    - node_exporter_bind_addresses | length == 1
+
+# Both textfile directories are read: reading only the first loses every fact the packaged collectors write.
+# The flag is repeatable in node_exporter 1.9.
+- name: Textfile collectors on, bound to the chosen addresses
+  lineinfile:
+    path: /etc/default/prometheus-node-exporter
+    regexp: '^ARGS='
+    line: >-
+      ARGS="{% for d in node_exporter_textfile_dirs %}--collector.textfile.directory={{ d }} {% endfor %}{% for a in node_exporter_bind_addresses %}--web.listen-address={{ a }}:{{ node_exporter_port }}{{ ' ' if not loop.last else '' }}{% endfor %}"
+  notify: restart node_exporter
+
+# A bind to a named address is a boot-order dependency: the address must exist before the process starts, or the
+# exporter is absent, and a dead exporter looks like an unreachable one. RestartSec keeps systemd from giving up
+# after five fast bind failures while a late link comes up.
+- name: node_exporter drop-in directory
+  file:
+    path: /etc/systemd/system/prometheus-node-exporter.service.d
+    state: directory
+    mode: '0755'
+
+# Wants= names the tunnel only where its configuration exists (pulling a unit with no config fails it on every
+# restart); After= orders without pulling, so it stays everywhere.
+- name: Does this machine have the tunnel interface
+  stat: {path: "/etc/wireguard/{{ node_exporter_wg_interface }}.conf"}
+  register: _ne_wg
+
+- name: node_exporter waits for its addresses to exist
+  copy:
+    dest: /etc/systemd/system/prometheus-node-exporter.service.d/wg-order.conf
+    content: |
+      [Unit]
+      After=network-online.target wg-quick@{{ node_exporter_wg_interface }}.service named.service
+      Wants=network-online.target{{ (' wg-quick@' + node_exporter_wg_interface + '.service') if _ne_wg.stat.exists else '' }} named.service
+
+      [Service]
+      RestartSec=5s
+    mode: '0644'
+  notify: restart node_exporter
+
+- name: Enable and start node_exporter
+  systemd:
+    name: prometheus-node-exporter
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# The packaged smartmon timer runs only if /dev/sd* or /dev/hd* existed at boot, so an NVMe-only machine never ran
+# it. The drop-in clears that condition (an empty Condition…= resets every condition) and keeps the one worth
+# having; the pattern's DriveFactsStale rule judges the file's age.
+- name: smartmon timer drop-in directory
+  file: {path: /etc/systemd/system/prometheus-node-exporter-smartmon.timer.d, state: directory, mode: '0755'}
+
+- name: smartmon timer runs whatever the drives are called
+  copy:
+    dest: /etc/systemd/system/prometheus-node-exporter-smartmon.timer.d/estate.conf
+    content: |
+      # Managed by Ansible (roles/node_exporter). The packaged condition (/dev/sd* or /dev/hd* at boot) skipped
+      # NVMe-only machines for good.
+      # An empty Condition…= resets EVERY condition of the unit, so the one worth keeping is put back.
+      [Unit]
+      ConditionPathExistsGlob=
+      ConditionFileIsExecutable=/usr/sbin/smartctl
+    mode: '0644'
+
+- name: The collectors' timers that exist here are enabled and running
+  shell: |
+    set -e
+    systemctl daemon-reload
+    for t in prometheus-node-exporter-apt.timer prometheus-node-exporter-smartmon.timer prometheus-node-exporter-nvme.timer; do
+      systemctl cat "$t" >/dev/null 2>&1 || continue
+      if ! systemctl is-active --quiet "$t" || ! systemctl is-enabled --quiet "$t"; then
+        systemctl enable --now "$t"; echo "started $t"
+      fi
+    done
+  register: _collector_timers
+  changed_when: "'started' in _collector_timers.stdout"

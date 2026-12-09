@@ -157,4 +157,5 @@ rehearsal has run, this paper is a claim. The template playbooks are published r
 are: [time_sync](collection/roles/time_sync/README.md) (patterns/time) and
 [security_updates](collection/roles/security_updates/README.md) (patterns/patching, the nightly half) and
 [central_logs](collection/roles/central_logs/README.md) (patterns/central-logs) and
-[monthly_patch](collection/roles/monthly_patch/README.md) (patterns/patching, the monthly half).
+[monthly_patch](collection/roles/monthly_patch/README.md) (patterns/patching, the monthly half) and
+[node_exporter](collection/roles/node_exporter/README.md) (patterns/capacity).
