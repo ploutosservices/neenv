@@ -9,6 +9,7 @@ The roles arrive one at a time. Each names the pattern it implements; the patter
 | Role | Pattern |
 |---|---|
 | [time_sync](roles/time_sync/README.md) | [time](../patterns/time/README.md) |
+| [security_updates](roles/security_updates/README.md) | [patching](../patterns/patching/README.md), the nightly half |
 
 Try it: copy `example/`, replace the machines in `inventory.ini`, and run
 `ansible-playbook site.yml` from that directory.

@@ -5,3 +5,9 @@
   become: true
   roles:
     - time_sync
+
+- name: Security updates every night, never a reboot (patterns/patching)
+  hosts: managed
+  become: true
+  roles:
+    - security_updates

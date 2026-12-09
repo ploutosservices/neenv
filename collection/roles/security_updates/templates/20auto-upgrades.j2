@@ -1,0 +1,5 @@
+// Managed by Ansible (roles/security_updates, neenv patterns/patching) — do not edit by hand.
+// Refresh the package lists daily, run unattended-upgrade daily, clean the cache every few days.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "{{ security_updates_autoclean_days }}";

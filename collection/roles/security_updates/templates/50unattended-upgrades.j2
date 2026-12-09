@@ -1,0 +1,21 @@
+// Managed by Ansible (roles/security_updates, neenv patterns/patching) — do not edit by hand.
+// Security pockets only, daily, never a reboot. The full upgrade and the reboot are the monthly job.
+Unattended-Upgrade::Origins-Pattern {
+{% for o in security_updates_origins %}
+        "{{ o }}";
+{% endfor %}
+};
+
+// The kernel is not excluded: a security kernel installs and waits for the monthly reboot, and
+// /var/run/reboot-required says so.
+Unattended-Upgrade::Package-Blacklist {
+{% for p in security_updates_blacklist %}
+        "{{ p }}";
+{% endfor %}
+};
+
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::MinimalSteps "true";
+Unattended-Upgrade::SyslogEnable "true";

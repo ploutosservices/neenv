@@ -17,14 +17,13 @@ who wrote none of it rebuilds a working copy from it alone.
 | The first day | How the first secret, the root key and the first administrator's device come to exist |
 | Machines, network and egress | Provisioning from the catalogue; the private mesh; what may reach what, inward and outward; one server or many, and the reasons to split |
 | Certificates for private names | Let's Encrypt by DNS challenge, so a private site carries a publicly trusted certificate, and the cost: the name appears in Certificate Transparency logs |
-| Device certificates | A machine proves who it is; the door refuses an administrator without one |
 | Agent identity | How each agent proves who it is, the least it may do, and how its credentials are revoked |
 | Secrets and tokens | One path per client and environment, read by the reader's own identity; rotation and expiry; break-glass access |
 | The door | A sign-in client per tenant and environment; roles given at the door |
 | Shared services | The proxy (TLS, limits, floods), databases, object store, scheduler, mail and chat, each one layer every application uses |
 | Encryption for few readers | Records only their readers can open: a household's key, customer-supplied keys in the object store |
-| Deploys and supply chain | Production changed only by audited steps; where code comes from, pinned and checked; patching |
-| Backups and restores | Each store copied off site nightly, a restore proved on a schedule, recovery targets ([one tenant](../restore-one-tenant/README.md) is written), losing a whole site |
+| Deploys and supply chain | Production changed only by audited steps; where code comes from, pinned and checked ([patching](../patching/README.md) is written) |
+| Recovery targets | How long each store may be down and how much it may lose; backups, the scheduled restore and losing a whole site are written in [Disaster recovery](../disaster-recovery/README.md), and [one tenant](../restore-one-tenant/README.md) |
 | Moving a store of record | An application's database moved to another engine with no replica: one recorded state (old, draining, drained, new); the drain closes writes at the one connection point and compares every row; a service boots on the new store only once drained; rollback without a restore only until the first write on the new store; the old store's binlog, not a table checksum, proves it was left untouched. Built and rehearsed twice by one application |
 | Watching and logs | Checks, alerts and the audit log; what logs keep of tenant data, and for how long; per-tenant limits |
 | Checks, not trust | An agent's work is caught where it lands: the push refuses a commit with no reason, a check refuses what does not match |

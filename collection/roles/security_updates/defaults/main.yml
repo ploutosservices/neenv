@@ -1,0 +1,12 @@
+# roles/security_updates (neenv patterns/patching): the nightly half. Security updates only, never a reboot.
+security_updates_skip: false     # a machine patched some other way (declare it, and say why)
+# The security pockets of both families. Origins-Pattern takes key=value pairs only; the older
+# "Debian:codename-security" form belongs to Allowed-Origins and makes unattended-upgrade crash while parsing.
+security_updates_origins:
+  - "origin=Debian,codename=${distro_codename},label=Debian-Security"
+  - "origin=Debian,codename=${distro_codename}-security,label=Debian-Security"
+  - "origin=Ubuntu,archive=${distro_codename}-security,label=Ubuntu"
+# Packages never upgraded unattended. Empty on purpose: a security kernel installs and waits for the monthly reboot.
+security_updates_blacklist: []
+# Days between apt cache cleanings.
+security_updates_autoclean_days: 7

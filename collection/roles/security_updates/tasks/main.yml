@@ -1,0 +1,37 @@
+---
+# roles/security_updates — neenv patterns/patching, the nightly half: unattended-upgrades from the security
+# pockets only, from apt's own timers, and never a reboot. The full upgrade and the reboot are a separate monthly
+# job, one machine at a time, so downtime happens on a known day with a check in front of it.
+- name: unattended-upgrades installed
+  apt:
+    name: unattended-upgrades
+    state: present
+  when: not security_updates_skip and ansible_facts['os_family'] == 'Debian'
+
+- name: Security pockets only, no automatic reboot (declared, not the package's file)
+  template:
+    src: 50unattended-upgrades.j2
+    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+    owner: root
+    group: root
+    mode: '0644'
+  when: not security_updates_skip and ansible_facts['os_family'] == 'Debian'
+
+- name: apt's periodic timers on
+  template:
+    src: 20auto-upgrades.j2
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: '0644'
+  when: not security_updates_skip and ansible_facts['os_family'] == 'Debian'
+
+# A syntax error in the file above is silent: the nightly run crashes and nothing reports it. Reading it now
+# fails this run instead of every night after it.
+- name: unattended-upgrade reads its configuration
+  command: unattended-upgrade --dry-run --debug
+  register: _security_updates_dry
+  changed_when: false
+  failed_when: _security_updates_dry.rc != 0
+  check_mode: false
+  when: not security_updates_skip and ansible_facts['os_family'] == 'Debian'
