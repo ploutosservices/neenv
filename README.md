@@ -174,8 +174,12 @@ How one layer is built well, with drills you can run yourself:
   for one item.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
+- [Retention and a tenant's departure](patterns/retention/README.md). Three periods decided beforehand: the
+  tenant's export by day 30, its live data deleted by day 60, and how long backup copies outlive it.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.
 - [The practice](patterns/the-practice/README.md). The written rules that let agents build and run it.
+- [What comes next, and what is left out](patterns/what-comes-next/README.md). Every idea considered and not yet
+  written up, with where it stands, and each one declined with its reason.
 
 ### What a drill's exit code means
 
