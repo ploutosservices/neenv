@@ -1,0 +1,228 @@
+---
+# roles/nginx (neenv patterns/segmentation, the reverse proxy). defaults/main.yml describes a row.
+
+- name: The rows this machine serves
+  set_fact:
+    _nginx_rows: "{{ nginx_sites | selectattr('hosts', 'undefined') | list
+                     + nginx_sites | selectattr('hosts', 'defined') | selectattr('hosts', 'contains', inventory_hostname) | list }}"
+
+# A listen line naming an address makes nginx need that address AT START, and network-online.target does not promise
+# it (an interface brought up by DHCP may not have its lease yet). Letting the kernel accept a bind to an address not
+# yet configured removes the race instead of waiting on it.
+- name: nginx may bind its address before the network has it
+  sysctl:
+    name: net.ipv4.ip_nonlocal_bind
+    value: '1'
+    state: present
+    sysctl_file: /etc/sysctl.d/60-nginx-nonlocal-bind.conf
+    reload: yes
+  when: nginx_listen_address | length > 0
+
+- name: nginx
+  apt:
+    name: nginx
+    state: present
+    update_cache: yes
+
+# A NAME IN A proxy_pass MAKES NGINX NEED THE RESOLVER AT START, the same race: after a power cut the resolver may be a
+# machine that is not up yet, nginx exits on "host not found in upstream", and every site on the edge stays dark until
+# someone starts it by hand. Retried instead, for long enough for a site to come back.
+- name: nginx's drop-in directory
+  file:
+    path: /etc/systemd/system/nginx.service.d
+    state: directory
+    mode: '0755'
+
+- name: nginx restarts after a failed start (boot races on an address or a resolver)
+  copy:
+    dest: /etc/systemd/system/nginx.service.d/10-restart.conf
+    mode: '0644'
+    content: |
+      # roles/nginx: a start that fails on a name or an address not there yet is retried.
+      [Unit]
+      StartLimitIntervalSec=600
+      StartLimitBurst=60
+      [Service]
+      Restart=on-failure
+      RestartSec=10s
+  register: _nginx_dropin
+
+- name: systemd reads the drop-in (nothing is restarted)
+  systemd_service:
+    daemon_reload: true
+  when: _nginx_dropin.changed
+
+- name: nginx directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - /etc/nginx/sites-available
+    - /etc/nginx/sites-enabled
+    - "{{ nginx_acme_webroot }}/.well-known/acme-challenge"
+    - "{{ nginx_static_dir }}"
+    - "{{ nginx_refuse_page_dir }}"
+
+# nginx's own default is to compress text/html only; this adds the text types an edge serves from disk. gzip_proxied
+# stays off: a proxied application's response is untouched.
+- name: gzip for static text served from disk
+  copy:
+    src: compression.conf
+    dest: /etc/nginx/conf.d/00-compression.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify: reload nginx
+
+# WHO THE DOOR ADMITTED, ON THE LINE. The default format logs an address and two dashes for a caller identified by
+# certificate. The serial is there because the DN is identical across renewals: a caller still presenting a
+# certificate it loaded before its renewal shows as a serial that stops moving.
+- name: log_format identity, selected by every vhost with mtls_ca
+  copy:
+    dest: /etc/nginx/conf.d/00-log-format-identity.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by Ansible (roles/nginx). Used by every mTLS vhost: who the door admitted, on the line.
+      log_format identity '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent '
+                          '"$http_referer" "$http_user_agent" verify=$ssl_client_verify dn="$ssl_client_s_dn" '
+                          'serial=$ssl_client_serial';
+  notify: reload nginx
+
+# THE DEFAULT SERVER IS PART OF WHAT AN EDGE IS. Without it nginx answers an unmatched Host with whichever server block
+# sorted first, so a name nobody declared lands on somebody's site, certificate and all. The file name sorts before
+# every vhost.
+- name: The default server, an unserved name refused on both ports
+  template:
+    src: default.conf.j2
+    dest: /etc/nginx/sites-available/00-default-refuse
+    owner: root
+    group: root
+    mode: '0644'
+  notify: reload nginx
+
+- name: The default server is enabled
+  file:
+    src: /etc/nginx/sites-available/00-default-refuse
+    dest: /etc/nginx/sites-enabled/00-default-refuse
+    state: link
+  notify: reload nginx
+
+# The pages are yours to replace: these are plain and say nothing about what lives here.
+- name: The page for an unserved name
+  copy:
+    src: no-one-here.html
+    dest: "{{ nginx_refuse_page_dir }}/no-one-here.html"
+    mode: '0644'
+
+- name: The maintenance page
+  copy:
+    src: maintenance.html
+    dest: "{{ nginx_static_dir }}/maintenance.html"
+    mode: '0644'
+
+# A CERTIFICATE THAT IS NOT THERE YET. nginx refuses to load a configuration naming a missing certificate, so one
+# absent lineage would stop every vhost on the machine. Such a name renders HTTP-ONLY this run, answering the ACME
+# challenge (which is what lets the certificate be issued) and 503 to everything else; the next run after issuance
+# renders the declared https.
+- name: Which declared certificates exist on this machine
+  stat:
+    path: "{{ nginx_cert_dir }}/{{ item.domain }}/fullchain.pem"
+  loop: "{{ _nginx_rows }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.ssl | default(true)
+  register: _nginx_cert_stat
+
+- name: Names rendered HTTP-only this run (no certificate yet)
+  set_fact:
+    nginx_certless_domains: "{{ _nginx_cert_stat.results | selectattr('stat', 'defined') | rejectattr('stat.exists') | map(attribute='item.domain') | list }}"
+
+- name: "WARNING: rendered HTTP-ONLY this run (issue the certificate, then run this role again)"
+  debug:
+    msg: "{{ nginx_certless_domains }}"
+  when: nginx_certless_domains | length > 0
+
+# TRIGGER 3 OF THE FENCE: a name counts as private only if EVERY address it resolves to is private (RFC 1918,
+# loopback, link-local, CGNAT). One public address makes it public, and a name that does not resolve is not private.
+# DNS can change after a run and this cannot notice: pair it with a daily check that re-resolves.
+- name: Which names resolve only to private addresses
+  shell:
+    cmd: |
+      set -o pipefail
+      for n in {{ _nginx_rows | map(attribute='domain') | unique | map('quote') | join(' ') }}; do
+        a=$(getent ahostsv4 "$n" 2>/dev/null | awk '{print $1}' | sort -u)
+        [ -z "$a" ] && continue
+        if ! printf '%s\n' "$a" | grep -qvE '^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)'; then
+          echo "$n"
+        fi
+      done
+      exit 0
+    executable: /bin/bash
+  register: _nginx_private_scan
+  changed_when: false
+  check_mode: false
+  when: _nginx_rows | length > 0
+
+- name: The private-addressed names
+  set_fact:
+    nginx_private_names: "{{ _nginx_private_scan.stdout_lines | default([]) }}"
+
+- name: Each site's vhost
+  template:
+    src: "{{ item.type | default('proxy') }}.conf.j2"
+    dest: /etc/nginx/sites-available/{{ item.name }}
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ _nginx_rows }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: reload nginx
+
+- name: Each site enabled
+  file:
+    src: /etc/nginx/sites-available/{{ item.name }}
+    dest: /etc/nginx/sites-enabled/{{ item.name }}
+    state: link
+  loop: "{{ _nginx_rows }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: reload nginx
+
+# ANYTHING NOT DECLARED IS NOT SERVED. A vhost is retired by deleting its row: the stale set is derived from the rows,
+# never remembered in a list of retired names, so a forgotten name cannot keep its door. Guarded on the DECLARED set
+# being non-empty: with nothing declared, every file would be stale.
+- name: What is enabled on this machine now
+  find:
+    paths: /etc/nginx/sites-enabled
+    file_type: any
+  register: _nginx_enabled_now
+  when: _nginx_rows | length > 0
+
+- name: Remove every vhost no row declares
+  file:
+    path: "{{ item.0 }}/{{ item.1 }}"
+    state: absent
+  loop: "{{ ['/etc/nginx/sites-enabled', '/etc/nginx/sites-available'] | product(
+              (_nginx_enabled_now.files | default([]) | map(attribute='path') | map('basename') | list)
+              | reject('in', _nginx_rows | map(attribute='name') | list)
+              | reject('in', nginx_keep_vhosts) | list) | list }}"
+  loop_control:
+    label: "{{ item.1 }} ({{ item.0 | basename }})"
+  when: _nginx_rows | length > 0
+  notify: reload nginx
+
+# A configuration that does not load is found here, not at the next restart: a running nginx keeps serving the
+# configuration it loaded, so a broken file on disk looks healthy until the day the machine reboots.
+- name: The configuration loads
+  command: nginx -t
+  changed_when: false
+
+- name: nginx enabled and running
+  systemd:
+    name: nginx
+    enabled: true
+    state: started

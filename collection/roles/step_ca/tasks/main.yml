@@ -1,0 +1,313 @@
+---
+# roles/step_ca (neenv patterns/root-of-trust; patterns/ca-standby with step_ca_standby). defaults/main.yml says why.
+
+# ── The package, from Smallstep's repository ──────────────────────────────────────────────────────────────────────
+- name: Keyring directory
+  file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: '0755'
+
+# FETCH, THEN COMPARE: get_url downloads nothing under --check, so a check run could not tell a changed key from an
+# unchanged one. The read runs in check mode too.
+- name: Smallstep's current repository key
+  uri:
+    url: https://packages.smallstep.com/keys/apt/repo-signing-key.gpg
+    return_content: true
+  register: _step_key
+  check_mode: false
+  changed_when: false
+
+- name: Smallstep repository signing key
+  copy:
+    content: "{{ _step_key.content }}"
+    dest: /etc/apt/keyrings/smallstep.asc
+    mode: '0644'
+
+- name: Smallstep apt repository
+  apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/smallstep.asc] https://packages.smallstep.com/stable/debian debs main"
+    filename: smallstep
+    state: present
+  register: _step_repo
+
+- name: step-cli and step-ca
+  apt:
+    name: [step-cli, step-ca]
+    state: present
+    update_cache: "{{ _step_repo.changed }}"
+
+# The package ships the binary only: no account, no unit, no configuration. Both are this role's.
+- name: Service account
+  user:
+    name: "{{ step_ca_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ step_ca_dir }}"
+    create_home: false
+
+- name: STEPPATH directory
+  file:
+    path: "{{ step_ca_dir }}"
+    state: directory
+    owner: "{{ step_ca_user }}"
+    group: "{{ step_ca_user }}"
+    mode: '0700'
+
+- name: systemd unit
+  template:
+    src: step-ca.service.j2
+    dest: /etc/systemd/system/step-ca.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: _step_unit
+  notify: restart step-ca
+
+# ── The standby: everything above, and never a CA by accident ────────────────────────────────────────────────────
+- name: The standby
+  when: step_ca_standby
+  block:
+    # The unit reads password.txt; without it neither a reboot nor a stray start makes a second CA.
+    - name: The standby holds no password (the switch writes it)
+      file:
+        path: "{{ step_ca_dir }}/{{ item }}"
+        state: absent
+      loop: [password.txt, provisioner-password.txt]
+
+    - name: The standby is disabled and stopped
+      systemd:
+        name: step-ca
+        enabled: false
+        state: stopped
+        daemon_reload: "{{ _step_unit is changed }}"
+      # In check mode on a machine not yet converged the unit file is not there to stop.
+      ignore_errors: "{{ ansible_check_mode and _step_unit is changed }}"
+
+- name: The CA
+  when: not step_ca_standby
+  block:
+    # ── Passwords, read on the controller at each run ───────────────────────────────────────────────────────────
+    - name: The key password
+      delegate_to: localhost
+      become: false
+      command: "{{ step_ca_key_password_command }}"
+      register: _step_key_pw
+      check_mode: false
+      changed_when: false
+      no_log: true
+
+    - name: The provisioner password
+      delegate_to: localhost
+      become: false
+      command: "{{ step_ca_provisioner_password_command }}"
+      register: _step_prov_pw
+      check_mode: false
+      changed_when: false
+      no_log: true
+
+    # An empty password does not fail every password manager CLI, and `step ca init` would encrypt the trust anchor
+    # with the empty string. This is the difference between a broken run and a silently worthless CA.
+    - name: Refuse an empty or short password
+      assert:
+        that:
+          - _step_key_pw.stdout | length >= step_ca_password_min_length
+          - _step_prov_pw.stdout | length >= step_ca_password_min_length
+        fail_msg: >-
+          A password command printed nothing or too little. Fix step_ca_key_password_command or
+          step_ca_provisioner_password_command (or unlock the password manager); the CA would be initialised with it.
+        quiet: true
+
+    - name: Password files
+      copy:
+        content: "{{ item.value }}"
+        dest: "{{ step_ca_dir }}/{{ item.name }}"
+        owner: "{{ step_ca_user }}"
+        group: "{{ step_ca_user }}"
+        mode: '0600'
+      loop:
+        - { name: password.txt,             value: "{{ _step_key_pw.stdout }}" }
+        - { name: provisioner-password.txt, value: "{{ _step_prov_pw.stdout }}" }
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+      diff: false
+      notify: restart step-ca
+
+    # ── Initialisation, ONCE, EVER ──────────────────────────────────────────────────────────────────────────────
+    # `step ca init` MINTS A NEW ROOT. A second run does not converge anything: it replaces the trust anchor and
+    # invalidates every certificate ever issued. The guard is the safety interlock, not an optimisation.
+    - name: Is the CA already initialised?
+      stat:
+        path: "{{ step_ca_dir }}/config/ca.json"
+      register: _step_config
+
+    - name: Initialise the CA (first run only; mints the root)
+      command:
+        argv:
+          - step
+          - ca
+          - init
+          - --name={{ step_ca_name }}
+          - --dns={{ step_ca_names | join(',') }}
+          - --address=:{{ step_ca_port }}
+          - --provisioner={{ step_ca_admin_provisioner }}
+          - --password-file={{ step_ca_dir }}/password.txt
+          - --provisioner-password-file={{ step_ca_dir }}/provisioner-password.txt
+          - --deployment-type=standalone
+          - --acme
+        creates: "{{ step_ca_dir }}/config/ca.json"
+      environment:
+        STEPPATH: "{{ step_ca_dir }}"
+      become_user: "{{ step_ca_user }}"
+      become: true
+      when: not _step_config.stat.exists
+      register: _step_init
+
+    # Reported, not deleted: the root key must reach the password manager BEFORE it leaves the disk, and a task that
+    # deleted it would race that. The assertion at the end enforces the end state on every later run.
+    - name: The root key is on disk after the first init
+      debug:
+        msg: >-
+          CA initialised. The ROOT KEY is at {{ step_ca_dir }}/secrets/root_ca_key. Put it in your password manager,
+          delete it here, then run this role again; until then step_ca_assert_root_key_absent fails the run.
+      when: _step_init is changed
+
+    # ── The lifetimes the authority enforces ────────────────────────────────────────────────────────────────────
+    # ca.json is generated by init and carries the encrypted provisioner key, so the role does not template it: only
+    # the claims are policy. Written only when they differ. step rewrites ca.json in its own form ("24h" as
+    # "24h0m0s"), so durations are compared with the zero tail stripped, or every run would rewrite and restart.
+    - name: Read ca.json
+      slurp:
+        src: "{{ step_ca_dir }}/config/ca.json"
+      register: _step_ca_json
+      when: not ansible_check_mode or _step_config.stat.exists
+
+    - name: The authority's claims, as declared
+      vars:
+        _cur: "{{ _step_ca_json.content | b64decode | from_json }}"
+        _want:
+          minTLSCertDuration: "{{ step_ca_min_duration }}"
+          maxTLSCertDuration: "{{ step_ca_max_duration }}"
+          defaultTLSCertDuration: "{{ step_ca_default_duration }}"
+          disableRenewal: false
+          allowRenewalAfterExpiry: false
+        _cur_vals: "{{ _want.keys() | map('extract', _cur.authority.claims | default({})) | map('string') | map('regex_replace', '(0m)?0s$', '') | list }}"
+        _want_vals: "{{ _want.values() | map('string') | list }}"
+      copy:
+        content: "{{ _cur | combine({'authority': {'claims': _want}}, recursive=true) | to_nice_json(indent=4) }}"
+        dest: "{{ step_ca_dir }}/config/ca.json"
+        owner: "{{ step_ca_user }}"
+        group: "{{ step_ca_user }}"
+        mode: '0600'
+      when:
+        - _step_ca_json.content is defined
+        - _cur_vals != _want_vals
+      notify: restart step-ca
+
+    # ── The service ─────────────────────────────────────────────────────────────────────────────────────────────
+    - name: The database directory the sandbox must be able to write
+      file:
+        path: "{{ step_ca_dir }}/db"
+        state: directory
+        owner: "{{ step_ca_user }}"
+        group: "{{ step_ca_user }}"
+        mode: '0700'
+
+    - name: step-ca enabled and running
+      systemd:
+        name: step-ca
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # Started is not answering: a unit can run and serve nothing.
+    - name: The CA answers
+      uri:
+        url: "https://{{ step_ca_names[0] }}:{{ step_ca_port }}/health"
+        validate_certs: false
+        return_content: true
+      register: _step_health
+      until: _step_health.status == 200 and (_step_health.json.status | default('')) == 'ok'
+      retries: 12
+      delay: 5
+      changed_when: false
+      check_mode: false
+      when: not ansible_check_mode or _step_config.stat.exists
+
+    # ── Provisioners: AFTER the service is up, because `step ca provisioner list` asks the RUNNING CA ──────────
+    - name: List provisioners
+      command: step ca provisioner list
+      environment:
+        STEPPATH: "{{ step_ca_dir }}"
+      become_user: "{{ step_ca_user }}"
+      become: true
+      register: _step_provisioners
+      check_mode: false
+      changed_when: false
+      when: not ansible_check_mode or _step_config.stat.exists
+
+    # Parsed as JSON, never grepped: a name that merely CONTAINS another would satisfy a substring match.
+    - name: Add a missing ACME provisioner
+      command:
+        argv:
+          - step
+          - ca
+          - provisioner
+          - add
+          - "{{ item.name }}"
+          - --type=ACME
+          - --x509-default-dur={{ item.default_dur }}
+          - --x509-max-dur={{ item.max_dur }}
+      environment:
+        STEPPATH: "{{ step_ca_dir }}"
+      become_user: "{{ step_ca_user }}"
+      become: true
+      loop: "{{ step_ca_acme_provisioners }}"
+      loop_control: { label: "{{ item.name }} (max {{ item.max_dur }})" }
+      when:
+        - _step_provisioners.stdout is defined
+        - item.name not in (_step_provisioners.stdout | from_json | map(attribute='name') | list)
+      notify: restart step-ca
+
+    # Fires only when the CA's lifetimes disagree with the declaration, compared without the zero tail the CA adds.
+    - name: Bring an existing ACME provisioner's lifetimes to the declaration
+      command:
+        argv:
+          - step
+          - ca
+          - provisioner
+          - update
+          - "{{ item.name }}"
+          - --x509-default-dur={{ item.default_dur }}
+          - --x509-max-dur={{ item.max_dur }}
+      environment:
+        STEPPATH: "{{ step_ca_dir }}"
+      become_user: "{{ step_ca_user }}"
+      become: true
+      loop: "{{ step_ca_acme_provisioners }}"
+      loop_control: { label: "{{ item.name }} -> max {{ item.max_dur }}" }
+      vars:
+        _live: "{{ (_step_provisioners.stdout | from_json | selectattr('name', 'equalto', item.name) | list | first | default({})).get('claims', {}) }}"
+        _live_max: "{{ _live.get('maxTLSCertDuration', '') | regex_replace('(0m)?0s$', '') }}"
+        _live_def: "{{ _live.get('defaultTLSCertDuration', '') | regex_replace('(0m)?0s$', '') }}"
+      when:
+        - _step_provisioners.stdout is defined
+        - item.name in (_step_provisioners.stdout | from_json | map(attribute='name') | list)
+        - _live_max != item.max_dur or _live_def != item.default_dur
+      notify: restart step-ca
+
+    # ── The custody invariant ───────────────────────────────────────────────────────────────────────────────────
+    - name: Is the root key on this machine?
+      stat:
+        path: "{{ step_ca_dir }}/secrets/root_ca_key"
+      register: _step_root_key
+      when: step_ca_assert_root_key_absent
+
+    - name: Fail if the root key is back on disk
+      assert:
+        that: not _step_root_key.stat.exists
+        fail_msg: >-
+          {{ step_ca_dir }}/secrets/root_ca_key exists on {{ inventory_hostname }}. The root key belongs in your
+          password manager and nowhere else. Check that the password manager holds it, then delete the file.
+      when: step_ca_assert_root_key_absent

@@ -1,0 +1,31 @@
+{# A static site (roles/nginx): files from item.root. #}
+{% set L = (nginx_listen_address ~ ':') if nginx_listen_address else '' %}
+{% set eff_ssl = (item.ssl | default(true)) and (item.domain not in (nginx_certless_domains | default([]))) %}
+{% if not eff_ssl %}
+{% set stub_domain = item.domain %}
+{% include '_certless.j2' %}
+{% else %}
+server {
+    listen {{ L }}80;
+    server_name {{ item.domain }}{% if item.www | default(false) %} www.{{ item.domain }}{% endif %};
+    return 301 https://{{ item.domain }}$request_uri;
+}
+
+server {
+    listen {{ L }}443 ssl;
+    server_name {{ item.domain }}{% if item.www | default(false) %} www.{{ item.domain }}{% endif %};
+
+    ssl_certificate {{ nginx_cert_dir }}/{{ item.domain }}/fullchain.pem;
+    ssl_certificate_key {{ nginx_cert_dir }}/{{ item.domain }}/privkey.pem;
+
+{% set guard_domain = item.domain %}
+{% include '_guard.j2' %}
+
+    root {{ item.root }};
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ $uri.html =404;
+    }
+}
+{% endif %}

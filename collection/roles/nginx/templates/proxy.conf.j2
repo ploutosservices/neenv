@@ -1,0 +1,170 @@
+{# A proxied site (roles/nginx). defaults/main.yml describes the row. #}
+{% import '_road.j2' as road with context %}
+{% set L = (nginx_listen_address ~ ':') if nginx_listen_address else '' %}
+{# Effective ssl: the declaration, minus a certificate this machine does not hold yet (tasks/main.yml). #}
+{% set eff_ssl = (item.ssl | default(true)) and (item.domain not in (nginx_certless_domains | default([]))) %}
+{% set upstream = ('http://unix:' ~ item.backend_socket ~ ':') if item.backend_socket is defined
+                  else ('http://' ~ item.backend | default('') ~ ':' ~ item.backend_port | default('')) %}
+{% if eff_ssl %}
+server {
+    listen {{ L }}80;
+    server_name {{ item.domain }}{% if item.www | default(false) %} www.{{ item.domain }}{% endif %};
+
+{% set guard_domain = item.domain %}
+{% include '_guard.j2' %}
+    # ACME http-01, above the redirect: a 301 to https would send the CA at a certificate that does not exist yet.
+    location ^~ /.well-known/acme-challenge/ {
+        root {{ nginx_acme_webroot }};
+    }
+
+{% if item.http_plain_proxy | default(false) %}
+    # PLAIN HTTP KEPT for callers that will not follow a redirect. The identity header is BLANKED: identity exists
+    # only where a certificate was verified.
+    location / {
+        proxy_pass {{ upstream }};
+        proxy_set_header Host {{ item.upstream_host | default('$host') }};
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Client-Identity "";
+        proxy_set_header X-Tenant "{{ item.tenant | default('') }}";
+        proxy_set_header X-Road {{ road.of(item.domain) }};
+        proxy_http_version 1.1;
+{% if item.proxy_timeout is defined %}
+        proxy_connect_timeout {{ item.proxy_timeout }}s;
+        proxy_send_timeout {{ item.proxy_timeout }}s;
+        proxy_read_timeout {{ item.proxy_timeout }}s;
+{% endif %}
+    }
+{% else %}
+    location / {
+        return 301 https://{{ item.domain }}$request_uri;
+    }
+{% endif %}
+}
+{% endif %}
+
+server {
+    listen {{ L }}{{ 443 if eff_ssl else 80 }}{% if eff_ssl %} ssl{% endif %};
+    server_name {{ item.domain }}{% if item.www | default(false) %} www.{{ item.domain }}{% endif %};
+
+{% set guard_domain = item.domain %}
+{% include '_guard.j2' %}
+{% if eff_ssl %}
+    ssl_certificate {{ nginx_cert_dir }}/{{ item.domain }}/fullchain.pem;
+    ssl_certificate_key {{ nginx_cert_dir }}/{{ item.domain }}/privkey.pem;
+
+{% endif %}
+{% if item.mtls_ca is defined and eff_ssl %}
+    # IDENTITY BY CERTIFICATE. A client certificate from your CA names the caller (application and environment) in
+    # its subject. `optional`, so certless callers still reach the door and the backend decides by the header's
+    # presence; the header is set ONLY on a verified chain, so a caller cannot type an identity into a request.
+    ssl_client_certificate {{ item.mtls_ca }};
+{% if item.mtls_crl | default(false) %}
+    # Revocation: a revoked chain reads FAILED.
+    ssl_crl {{ item.mtls_ca | replace('.pem', '.crl.pem') }};
+{% endif %}
+    # depth 2: leaf, intermediate, root. Callers present leaf and intermediate; the default depth of 1 would refuse
+    # exactly the chain a two-tier CA issues.
+    ssl_verify_depth 2;
+    ssl_verify_client optional;
+    set $client_ident "";
+    if ($ssl_client_verify = SUCCESS) {
+        set $client_ident $ssl_client_s_dn;
+    }
+{% if item.mtls_required | default(false) %}
+    # Required: the backend cannot read X-Client-Identity, so nginx is the refusal. 403 rather than a TLS refusal so
+    # the caller is told which door.
+    if ($ssl_client_verify != SUCCESS) {
+        return 403;
+    }
+{% endif %}
+{% if item.mtls_subject is defined %}
+    # One kind of caller: every certificate your CA issued verifies, so a door whose backend cannot tell callers
+    # apart names the subjects it admits.
+    if ($ssl_client_s_dn !~ "{{ item.mtls_subject }}") {
+        return 403;
+    }
+{% endif %}
+{% if item.mtls_issuer is defined %}
+    # One issuer: a bundle holding the root lets every intermediate under it verify.
+    if ($ssl_client_i_dn !~ "{{ item.mtls_issuer }}") {
+        return 403;
+    }
+{% endif %}
+    access_log /var/log/nginx/access.log identity;
+
+{% endif %}
+{% if item.client_max_body_size is defined %}
+    client_max_body_size {{ item.client_max_body_size }};
+{% endif %}
+{% if not (item.request_buffering | default(true)) %}
+    # A stream, not a request: the caller sends one POST that never ends. Buffered, nginx would wait for its end.
+    proxy_request_buffering off;
+{% endif %}
+{% if item.large_headers | default(false) %}
+    # Large request headers, and large RESPONSE headers: a sign-in answer with several Set-Cookie lines and a long
+    # Location passes nginx's default proxy buffer, and nginx answers 502 "upstream sent too big header".
+    large_client_header_buffers 8 16k;
+    proxy_buffer_size 32k;
+    proxy_buffers 8 32k;
+    proxy_busy_buffers_size 64k;
+{% endif %}
+{% if item.proxy_timeout is defined %}
+    proxy_connect_timeout {{ item.proxy_timeout }}s;
+    proxy_send_timeout {{ item.proxy_timeout }}s;
+    proxy_read_timeout {{ item.proxy_timeout }}s;
+{% endif %}
+{% if item.maintenance | default(false) %}
+
+    error_page 502 503 /maintenance.html;
+    location = /maintenance.html {
+        root {{ nginx_static_dir }};
+        internal;
+    }
+{% endif %}
+
+    # The challenge path on the service block too, so a name can be issued its FIRST certificate while plain http.
+    location ^~ /.well-known/acme-challenge/ {
+        root {{ nginx_acme_webroot }};
+    }
+
+{% if item.root_redirect is defined and item.redirect_to is not defined %}
+    # The bare name goes where the row says: `/` exactly, 302 (a landing page, not a rename).
+    location = / {
+        return 302 {{ item.root_redirect }};
+    }
+{% endif %}
+{% if item.redirect_to is defined %}
+    # A RENAMED NAME, NOT A SECOND DOOR. The old name keeps its certificate (a name that answered https yesterday must
+    # not fail TLS today) and every path 301s to the new one.
+    location / {
+        return 301 https://{{ item.redirect_to }}$request_uri;
+    }
+{% else %}
+    location / {
+{% if item.basic_auth_file is defined %}
+        auth_basic "{{ item.basic_auth_realm | default(item.name) }}";
+        auth_basic_user_file {{ item.basic_auth_file }};
+{% endif %}
+        proxy_pass {{ upstream }};
+        # The upstream's Host: the name the caller typed unless the row says otherwise (a backend serving several
+        # sites and choosing by Host).
+        proxy_set_header Host {{ item.upstream_host | default('$host') }};
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Client-Identity {% if item.mtls_ca is defined and eff_ssl %}$client_ident{% else %}""{% endif %};
+        # THE PROXY OWNS THESE HEADERS and always overwrites them, so a caller can no more type a tenant than an
+        # identity. An empty value makes nginx drop the header; the application reads absence as "none". They mean
+        # something only if the application's port answers nginx alone (bind it to loopback).
+        proxy_set_header X-Tenant "{{ item.tenant | default('') }}";
+        proxy_set_header X-Road {{ road.of(item.domain) }};
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+{% endif %}
+}

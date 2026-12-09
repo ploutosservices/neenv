@@ -1,0 +1,53 @@
+[Unit]
+# A private certificate authority. Managed by roles/step_ca; the package ships only the binary, so this unit and the
+# account are the role's.
+Description=step-ca — a private certificate authority
+Documentation=https://smallstep.com/docs/step-ca
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=30
+StartLimitBurst=3
+# Refuse to start rather than start empty: without this, a lost configuration becomes a CA that answers nothing while
+# systemd reports the unit as running.
+ConditionFileNotEmpty={{ step_ca_dir }}/config/ca.json
+
+[Service]
+Type=simple
+User={{ step_ca_user }}
+Group={{ step_ca_user }}
+Environment=STEPPATH={{ step_ca_dir }}
+WorkingDirectory={{ step_ca_dir }}
+ExecStart=/usr/bin/step-ca config/ca.json --password-file {{ step_ca_dir }}/password.txt
+ExecReload=/bin/kill --signal HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# This process holds the signing key in memory, which is unavoidable for any CA. The sandbox is the difference
+# between "a process on this machine" and "the process that can sign".
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+SecureBits=keep-caps
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectClock=true
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RemoveIPC=true
+RestrictRealtime=true
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=true
+# ProtectSystem=full makes /etc read-only; the database underneath must still be writable.
+ReadWritePaths={{ step_ca_dir }}/db
+
+[Install]
+WantedBy=multi-user.target

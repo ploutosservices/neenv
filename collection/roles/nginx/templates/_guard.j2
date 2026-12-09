@@ -1,0 +1,15 @@
+{#  THE FENCE, in one place: every template includes this rather than restating it. Caller sets guard_domain. #}
+{% import '_road.j2' as road with context %}
+{% if road.of(guard_domain) == 'private' %}
+    # PRIVATE ACCESS ONLY, decided by the SOURCE ADDRESS, which is what the server sees, not by what the name
+    # resolves to, which is a claim about what a client will do. One `--resolve` line reaches any vhost otherwise.
+{% for a in nginx_private_sources %}
+    allow {{ a }};
+{% endfor %}
+{% for a in (item.extra_allow | default([])) %}
+    # extra_allow: your own site's address, for a name in a public zone reached through the internet.
+    allow {{ a }};
+{% endfor %}
+    deny all;
+
+{% endif %}

@@ -1,0 +1,50 @@
+---
+# roles/step_ca (neenv patterns/root-of-trust, the authority itself; patterns/ca-standby, the stopped copy): one
+# private CA, step-ca, that speaks ACME inward, so machines and services renew short-lived certificates unattended with
+# the same protocol a public CA uses.
+
+step_ca_dir: /etc/step-ca
+step_ca_user: step
+step_ca_name: "Local CA"
+
+# Reached on its own TLS, NOT behind a proxy: it IS the TLS endpoint, and ACME clients speak to it directly. The first
+# name is the one the role's own health check dials.
+step_ca_port: 9000
+step_ca_names:
+  - ca.home.arpa
+
+# THE AUTHORITY-WIDE CEILING. A provisioner may set its own lifetimes within it; anything asking for more is REFUSED by
+# the CA ("requested duration is more than the authorized maximum"), never silently truncated.
+step_ca_default_duration: 24h
+step_ca_max_duration: 8760h
+step_ca_min_duration: 5m
+
+# ONE PROVISIONER PER CLASS OF IDENTITY: the lifetime is a policy per class, declared here and enforced by the CA.
+#   acme      service to service. 24 h, renewed by machine at about two thirds of life. Short is the control:
+#             revoking is removing a line and waiting one lifetime. Renewal at two thirds leaves ~8 h if the CA is down.
+#   acme-web  names a person opens in a browser. A year, because nothing renews it at 03:00 and an expired certificate
+#             is a full-screen warning; under the 398 days browsers accept for a leaf.
+step_ca_acme_provisioners:
+  - { name: acme,     default_dur: 24h,   max_dur: 24h }
+  - { name: acme-web, default_dur: 8760h, max_dur: 8760h }
+
+# The admin (JWK) provisioner `step ca init` creates. Issuance is ACME and never touches it; it adds provisioners and
+# signs by hand in a rebuild.
+step_ca_admin_provisioner: admin
+
+# Two commands run ON THE CONTROLLER that print, on stdout, the key password (it encrypts the CA's keys) and the admin
+# provisioner's password: your password manager's CLI. Never stored in the repository, not even encrypted; the role
+# refuses while either is empty or shorter than step_ca_password_min_length. Not needed on a standby.
+step_ca_key_password_command: ""
+step_ca_provisioner_password_command: ""
+step_ca_password_min_length: 20
+
+# THE CUSTODY INVARIANT. After `step ca init` the root key is on this machine's disk; move it to your password manager
+# and delete it. From then on the role fails while it is back on disk: only the intermediate signs day to day, so a
+# compromise of this machine costs one intermediate, not the trust anchor. Leave this true.
+step_ca_assert_root_key_absent: true
+
+# THE STANDBY (patterns/ca-standby): the same package, account, directory and unit on a second machine, stopped and
+# disabled, holding no password. Its copy of the CA's directory arrives by your backup or sync; bringing it up is one
+# command that writes the password file and starts the unit.
+step_ca_standby: false

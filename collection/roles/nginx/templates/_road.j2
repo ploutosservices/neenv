@@ -1,0 +1,8 @@
+{#- THE ROAD A NAME IS SERVED ON: `private` or `public`. _guard.j2 fences a name exactly when this says private, and
+    proxy.conf.j2 sends the same word upstream as X-Road, so a name cannot be fenced and tell its application public.
+    Used as: {% import '_road.j2' as road with context %} ... road.of(domain) -#}
+{%- macro of(domain) -%}
+{%- set ns = namespace(p=(item.internal_only | default(false)) or domain in (nginx_private_names | default([]))) -%}
+{%- for s in nginx_private_suffixes -%}{%- if domain.endswith(s) -%}{%- set ns.p = true -%}{%- endif -%}{%- endfor -%}
+{{ 'private' if ns.p else 'public' }}
+{%- endmacro -%}

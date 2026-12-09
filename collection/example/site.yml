@@ -85,3 +85,27 @@
   become: true
   roles:
     - blackbox_exporter
+
+# The machines in [edges] hold TLS for your names; nginx_sites (defaults/main.yml describes a row) says what each serves.
+- name: The reverse proxy, refusing every name it does not serve and fencing private ones (patterns/segmentation)
+  hosts: edges
+  become: true
+  roles:
+    - nginx
+
+# The machine in [ca] is the CA once step_ca_key_password_command and step_ca_provisioner_password_command say how the
+# controller reads the two passwords; the one in [ca_standby] holds the stopped copy (patterns/ca-standby).
+- name: The private CA, speaking ACME inward (patterns/root-of-trust)
+  hosts: ca
+  become: true
+  roles:
+    - role: step_ca
+      when: step_ca_key_password_command | default('') | length > 0
+
+- name: The CA's standby, installed, stopped and holding no password (patterns/ca-standby)
+  hosts: ca_standby
+  become: true
+  roles:
+    - role: step_ca
+      vars:
+        step_ca_standby: true

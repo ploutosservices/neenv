@@ -1,0 +1,60 @@
+---
+# roles/nginx (neenv patterns/segmentation, the reverse proxy): one nginx per edge machine, holding TLS for every name
+# it serves, refusing every name it does not, fencing private names by the caller's source address, and telling the
+# service behind it who called when the caller presented a certificate.
+
+# THE SITES. One row per name; a vhost exists only because a row says so, and a vhost no row names is removed at the
+# next run (nginx_keep_vhosts excepted). Each row:
+#   name           the vhost's file name under sites-available/ (unique on the machine)
+#   domain         the server_name
+#   type           proxy (default) or static
+#   hosts          optional: the inventory names that serve it; omitted means every machine the role runs on
+#   ssl            default true: a certificate at nginx_cert_dir/<domain>/{fullchain,privkey}.pem
+#   www            also answer www.<domain>
+#   internal_only  fence the name to private sources (see nginx_private_suffixes for the other two triggers)
+#   extra_allow    addresses a fenced name also admits (your own sites' public addresses, when a name in a public zone
+#                  reaches its own edge through the internet)
+#   tenant         the X-Tenant header, always overwritten; "" (default) sends none
+# proxy rows:
+#   backend, backend_port      the upstream, plain http; or backend_socket: a unix socket path
+#   upstream_host              the Host header the upstream gets (default: the name the caller typed)
+#   http_plain_proxy           keep proxying on :80 instead of redirecting to https (callers that will not follow a
+#                              redirect); no identity is passed there
+#   mtls_ca                    a CA bundle: a client certificate is verified against it and its subject DN is passed
+#                              upstream as X-Client-Identity, only when the chain verified
+#   mtls_required              no verified certificate, 403 (for a backend that cannot read the header)
+#   mtls_subject, mtls_issuer  regexes the subject or issuer DN must match, or 403
+#   mtls_crl                   check <mtls_ca with .pem replaced by .crl.pem> for revocation
+#   client_max_body_size, proxy_timeout (seconds), large_headers, request_buffering (false for an endless stream),
+#   maintenance (serve nginx_static_dir/maintenance.html on 502/503), basic_auth_file (+ basic_auth_realm),
+#   root_redirect (where / alone goes, 302), redirect_to (a renamed name: every path 301s there, no backend)
+# static rows:
+#   root                       the document root
+nginx_sites: []
+
+# Files under sites-enabled/ that another role owns on the same machine, and the prune must leave.
+nginx_keep_vhosts:
+  - 00-default-refuse
+
+# THE FENCE. A name is served to private sources only (RFC 1918 and loopback, plus the row's extra_allow) when any of:
+#   1. it ends in one of these suffixes (names that mean "internal" wherever they appear)
+#   2. its row says internal_only: true
+#   3. every address it resolves to, looked up on the machine at each run, is private
+# Trigger 3 matters because a public name pointed at a private address hides nothing: the router forwards 443 to the
+# edge whatever the A record says, and nginx serves any Host it has a vhost for.
+nginx_private_suffixes: [".home.arpa"]
+nginx_private_sources: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8]
+
+# Where certificates are (one directory per domain, certbot's layout) and where the ACME http-01 challenge is served
+# from, for every vhost and for the default server: a name being issued its first certificate may have no vhost yet.
+nginx_cert_dir: /etc/letsencrypt/live
+nginx_acme_webroot: /var/www/acme
+
+# The default server's page for an unserved name on :80 (404, the name the caller typed and nothing else), and the
+# maintenance page a row with maintenance: true shows while its backend is down. Both live in nginx_static_dir.
+nginx_static_dir: /var/www/nginx-static
+nginx_refuse_page_dir: "{{ nginx_static_dir }}/no-one-here"
+
+# One address nginx listens on, instead of every address (a machine with a second leg on a network nginx must not
+# answer). Empty means every address.
+nginx_listen_address: ""

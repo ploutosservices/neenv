@@ -173,4 +173,6 @@ are: [time_sync](collection/roles/time_sync/README.md) (patterns/time) and
 [restic](collection/roles/restic/README.md) (patterns/recovery-targets, the machine's half) and
 [docker](collection/roles/docker/README.md) (patterns/segmentation, the container host) and
 [common](collection/roles/common/README.md) (patterns/incidents, every machine's baseline) and
-[automation_user](collection/roles/automation_user/README.md) (patterns/incidents, the one account that does work).
+[automation_user](collection/roles/automation_user/README.md) (patterns/incidents, the one account that does work) and
+[nginx](collection/roles/nginx/README.md) (patterns/segmentation, the reverse proxy) and
+[step_ca](collection/roles/step_ca/README.md) (patterns/root-of-trust, the authority, and patterns/ca-standby, its stopped copy).

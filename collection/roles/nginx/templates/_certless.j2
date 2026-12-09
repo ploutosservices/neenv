@@ -1,0 +1,18 @@
+{#  HTTP-ONLY, rendered INSTEAD of a vhost whose certificate is not on this machine yet. Caller sets stub_domain. #}
+server {
+    listen {{ L }}80;
+{% if not L %}    listen [::]:80;
+{% endif %}
+    server_name {{ stub_domain }};
+
+    # The challenge must be reachable or the certificate can never be issued.
+    location ^~ /.well-known/acme-challenge/ {
+        root {{ nginx_acme_webroot }};
+    }
+
+    # Not a redirect to an https that has no certificate, and not a 200 that reads as a working service.
+    location / {
+        add_header X-Reason "no certificate for this name on this host" always;
+        return 503;
+    }
+}

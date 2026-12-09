@@ -1,0 +1,33 @@
+# THE DEFAULT SERVER (roles/nginx). An unmatched Host is REFUSED, never routed to whichever vhost sorted first.
+{% set L = (nginx_listen_address ~ ':') if nginx_listen_address else '' %}
+# :80 answers 404 with a page naming what the visitor typed and nothing else.
+server {
+    listen {{ L }}80 default_server;
+{% if not L %}    listen [::]:80 default_server;
+{% endif %}
+    server_name _;
+
+    # Above the refusal: a name being issued its FIRST certificate may have no vhost yet, and this block answers it.
+    location ^~ /.well-known/acme-challenge/ {
+        root {{ nginx_acme_webroot }};
+    }
+
+    error_page 404 /no-one-here.html;
+    location = /no-one-here.html {
+        root {{ nginx_refuse_page_dir }};
+        internal;
+    }
+    location / {
+        return 404;
+    }
+}
+
+# :443 refuses the handshake. With no vhost there is no name to hold a certificate for, and completing the handshake
+# with another site's certificate is the confusion being prevented. The client gets TLS unrecognized_name.
+server {
+    listen {{ L }}443 ssl default_server;
+{% if not L %}    listen [::]:443 ssl default_server;
+{% endif %}
+    server_name _;
+    ssl_reject_handshake on;
+}
