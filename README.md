@@ -137,6 +137,9 @@ How one layer is built well, with drills you can run yourself:
 - [Watching and logs](patterns/watching-and-logs/README.md). Every check in one shape and judged stale when it
   stops, every alert with an owner and a first step, a dead-man alert, silences with reasons, and an audit of who
   reached the secrets.
+- [Checks, not trust](patterns/checks-not-trust/README.md). Work judged where it lands: the push refuses a commit
+  with no reason, a credential or a quiet wipe; the build refuses what no longer matches its source; and work is
+  done only when its consumer says so.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.
