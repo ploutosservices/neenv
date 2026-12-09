@@ -131,6 +131,9 @@ How one layer is built well, with drills you can run yourself:
 - [Recovery targets](patterns/recovery-targets/README.md). Each store's recovery point and recovery time written
   beside its schedule, and a check that refuses a store with none, a point the schedule cannot meet, a stale copy
   and a slow restore.
+- [Moving a store of record](patterns/moving-a-store/README.md). An application's books moved to another engine
+  with no replica: one recorded state, writes closed at the one connection point, every row compared, a boot guard
+  in every service, and the cheap way back closed at the first write.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.
