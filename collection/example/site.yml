@@ -17,3 +17,9 @@
   become: true
   roles:
     - central_logs
+
+- name: The monthly patch tool, run from a schedule by patch-monthly.yml (patterns/patching)
+  hosts: managed
+  become: true
+  roles:
+    - monthly_patch

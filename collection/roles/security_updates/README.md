@@ -3,7 +3,7 @@
 The nightly half of [patterns/patching](../../../patterns/patching/README.md): `unattended-upgrades` installs
 packages from the security pockets only (Debian's and Ubuntu's `-security`), from apt's own timers, and never
 reboots. A security kernel installs and waits; `/var/run/reboot-required` says so. The full upgrade and the reboot
-are the pattern's monthly job, one machine at a time, which this role does not include.
+are the pattern's monthly job, one machine at a time: [monthly_patch](../monthly_patch/README.md).
 
 Debian 13 or Ubuntu. It needs nothing from the rest of the collection.
 

@@ -1,0 +1,12 @@
+---
+# roles/monthly_patch — neenv patterns/patching, the monthly half: installs the tool. The tool runs from a
+# schedule, every Sunday, one machine per slot: `include_role: name=monthly_patch tasks_from=run` (see
+# collection/example/patch-monthly.yml). The tool's own gate does nothing past the 7th.
+- name: The monthly patch tool
+  copy:
+    src: patch-upgrade.sh
+    dest: "{{ monthly_patch_tool }}"
+    owner: root
+    group: root
+    mode: '0755'
+  when: not monthly_patch_skip and ansible_facts['os_family'] == 'Debian'

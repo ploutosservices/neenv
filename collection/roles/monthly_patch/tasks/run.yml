@@ -1,0 +1,71 @@
+---
+# roles/monthly_patch, run.yml — one machine's monthly slot. It judges while connected (the day, the machine's
+# fitness), then starts `patch-upgrade run` as the transient unit patch-upgrade.service and ends: the upgrade
+# restarts ssh and docker and ends in a reboot, and may stop the scheduler worker this play runs in.
+#   not the first Sunday      -> the tool's exit 10, "nothing to do", changed=0
+#   an unwell machine         -> the tool's exit 1, red with the tool's own reason
+#   the run's lines           -> journalctl -u patch-upgrade on the machine
+#   a failed run              -> patch-upgrade.service stays failed; alert on failed units
+# A failed unit latches until it is reset, and a unit of that name cannot be started twice: last month's failure
+# is reset before this month's run starts, and a run still under way is refused by name.
+- name: Is the tool there
+  stat:
+    path: "{{ monthly_patch_tool }}"
+  register: _monthly_patch_tool
+
+- name: Refuse a machine without the tool
+  fail:
+    msg: "{{ monthly_patch_tool }} missing — apply roles/monthly_patch to this machine first"
+  when: not (_monthly_patch_tool.stat.exists | default(false))
+
+- name: Is this machine due, and fit to patch
+  command: "bash {{ monthly_patch_tool }} preflight"
+  environment:
+    PATCH_FORCE: "{{ '1' if (patch_force | bool) else '0' }}"
+  register: _monthly_patch_fit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: What the preflight said
+  debug:
+    msg: "{{ _monthly_patch_fit.stdout_lines + _monthly_patch_fit.stderr_lines }}"
+
+- name: An unwell machine is not patched
+  fail:
+    msg: "{{ _monthly_patch_fit.stderr_lines | last | default('patch-upgrade preflight rc=' ~ _monthly_patch_fit.rc ~ ', no reason given') }}"
+  when: _monthly_patch_fit.rc not in [0, 10]
+
+- name: Last month's failed run is reset before this month's starts
+  command: systemctl reset-failed patch-upgrade.service
+  changed_when: false
+  failed_when: false
+  when: _monthly_patch_fit.rc == 0
+
+- name: Start the upgrade as patch-upgrade.service and leave
+  command:
+    argv:
+      - systemd-run
+      - --unit=patch-upgrade
+      - --description=The monthly full upgrade and reboot (neenv monthly_patch)
+      - --property=SyslogIdentifier=patch-upgrade
+      - "--setenv=PATCH_FORCE={{ '1' if (patch_force | bool) else '0' }}"
+      - "--setenv=PATCH_DRAIN_COMPOSE={{ monthly_patch_drain_compose }}"
+      - "--setenv=PATCH_DRAIN_KEEP={{ monthly_patch_drain_keep }}"
+      - "--setenv=PATCH_DRAIN_GRACE={{ monthly_patch_drain_grace }}"
+      - bash
+      - "{{ monthly_patch_tool }}"
+      - run
+  register: _monthly_patch_start
+  failed_when: false
+  when: _monthly_patch_fit.rc == 0
+
+- name: A run that could not start is red
+  fail:
+    msg: "the upgrade was NOT started on {{ inventory_hostname }}: {{ (_monthly_patch_start.stderr_lines + _monthly_patch_start.stdout_lines) | last | default('systemd-run rc=' ~ _monthly_patch_start.rc) }} — a patch-upgrade.service still loaded is a run under way: journalctl -u patch-upgrade"
+  when: _monthly_patch_fit.rc == 0 and _monthly_patch_start.rc != 0
+
+- name: Where the verdict is
+  debug:
+    msg: "started on {{ inventory_hostname }}: the run's lines are `journalctl -u patch-upgrade` there; a failed run leaves patch-upgrade.service failed"
+  when: _monthly_patch_fit.rc == 0

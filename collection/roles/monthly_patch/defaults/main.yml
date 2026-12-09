@@ -1,0 +1,11 @@
+# roles/monthly_patch (neenv patterns/patching): the monthly half. The full upgrade and, when one is needed, the
+# reboot, on the first Sunday of the month, refused on a machine that is already unwell.
+monthly_patch_skip: false               # a machine patched some other way (declare it, and say why)
+monthly_patch_tool: /usr/local/sbin/patch-upgrade
+# A docker compose project whose services are stopped gracefully before the upgrade (a job scheduler's workers),
+# the services in it that stay up, and how long a running job may take to finish. Empty: nothing is drained.
+monthly_patch_drain_compose: ""
+monthly_patch_drain_keep: db
+monthly_patch_drain_grace: 1800
+# run.yml only: skip the first-Sunday gate (a drill, or the operator's word). It says so in the journal.
+patch_force: false

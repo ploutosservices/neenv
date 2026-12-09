@@ -1,0 +1,13 @@
+---
+# One machine's monthly slot (patterns/patching). Run it from your scheduler every Sunday, one machine per slot:
+#   ansible-playbook -i inventory.ini patch-monthly.yml --limit server-a.example.internal
+# Add -e patch_force=true for a drill on any day.
+- name: The monthly full upgrade and reboot, started on the machine
+  hosts: managed
+  become: true
+  gather_facts: false
+  tasks:
+    - name: This machine's slot
+      include_role:
+        name: monthly_patch
+        tasks_from: run
