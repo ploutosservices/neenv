@@ -108,7 +108,7 @@ policy: app1.production                     # the file's name, '@' written as '.
 cert_role:
   name: app1.production
   allowed_common_names: [app1@production]   # this identity alone
-  token_policies: [app1.production]
+  policies: [app1.production]          # the token carries this policy
   token_ttl: 1h
   token_max_ttl: 24h
   token_bound_cidrs: []                     # or the addresses it signs in from
