@@ -23,6 +23,7 @@ The roles arrive one at a time. Each names the pattern it implements; the patter
 | [automation_user](roles/automation_user/README.md) | [incidents](../patterns/incidents/README.md), the one account that does work |
 | [nginx](roles/nginx/README.md) | [segmentation](../patterns/segmentation/README.md), the reverse proxy |
 | [step_ca](roles/step_ca/README.md) | [root-of-trust](../patterns/root-of-trust/README.md), the authority; [ca-standby](../patterns/ca-standby/README.md), its stopped copy |
+| [restic_rest](roles/restic_rest/README.md) | [disaster-recovery](../patterns/disaster-recovery/README.md), the append-only copy abroad |
 
 Try it: copy `example/`, replace the machines in `inventory.ini`, and run
 `ansible-playbook site.yml` from that directory.

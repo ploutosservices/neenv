@@ -1,0 +1,59 @@
+---
+# roles/restic_rest (neenv patterns/disaster-recovery, the append-only copy abroad): restic's REST server in a
+# container, append-only, one login per repository, on TLS with a certificate from your own CA that it renews itself.
+# The machines that back up push to it; nothing on this machine can delete or rewrite what they pushed.
+
+# Where the repositories, the certificate and the tools live on this machine.
+restic_rest_dir: /srv/restic-rest
+restic_rest_tools_dir: "{{ restic_rest_dir }}/tools"      # the step CLI, the root and the entrypoint
+# How to call docker on this machine. A NAS that allows no become may need "sudo /usr/local/bin/docker".
+restic_rest_docker: docker
+restic_rest_image: "restic/rest-server@sha256:5922067eb6f1ed8a632bc56101677ab4968a3b88a28806423e95ebb5eeecdebb"   # 0.15.0
+
+# The one address and port it listens on: a private or mesh address, never every interface. Required.
+restic_rest_listen: ""                                     # e.g. "10.8.0.20:8443"
+# --append-only: a client can add snapshots and never remove one. --private-repos: login X reaches only /X/.
+restic_rest_options: "--append-only --private-repos --tls --tls-cert /tls/cert.pem --tls-key /tls/key.pem"
+
+# The certificate: one name, issued by your CA (roles/step_ca) and renewed inside the container every hour.
+restic_rest_name: ""                                       # e.g. backup.home.arpa. Required.
+restic_rest_ca_url: ""                                     # e.g. https://ca.home.arpa:9000. Required.
+restic_rest_ca_address: ""                                 # the CA's address, when this machine cannot resolve its name
+restic_rest_renew_expires_in: 16h                          # renew when less than this is left
+# A first certificate needs a one-time token, made on the CA machine so the provisioner's password never leaves it.
+restic_rest_ca_host: ""                                    # the CA's inventory name. Required.
+restic_rest_ca_provisioner: admin
+restic_rest_ca_password_file: /etc/step-ca/provisioner-password.txt   # a PATH on the CA machine
+restic_rest_ca_host_root: /etc/step-ca/certs/root_ca.crt   # the root, on the CA machine
+restic_rest_root: ""                                       # the root, on the controller. Required.
+
+# The step CLI, static, fetched on the controller and checked, then copied to this machine (a NAS has no package).
+restic_rest_step_version: "0.31.0"
+restic_rest_step_sha256: a7e13726efa8782f3d5459174dacf602ab3514b9431f2d42a6a75950b7685e5f   # step_linux_<v>_amd64.tar.gz
+
+# A command run ON THE CONTROLLER that prints one password, given the item's name as its last argument (your password
+# manager's CLI). Needed when restic_rest_users or restic_rest_offsite_keys is not empty.
+restic_rest_password_command: ""                           # e.g. "bw get password"
+# One login per repository: {user: <the repository's name>, item: <its password's item>}. Each is set in the
+# server's htpasswd (bcrypt) only when absent or not matching; no other login is removed.
+restic_rest_users: []
+
+# THE OFF-SITE PASSWORD COPY (patterns/disaster-recovery): every repository password, on this machine but apart from
+# the repositories (another share or disk), so the copy abroad can be opened with the home site and the password
+# manager both gone. Empty restic_rest_keys_dir: no copy. Each entry: {file: <name>, item: <the item>}; the file lands
+# at <restic_rest_keys_dir>/<name>.pass, mode 0600, and is checked against its item by digest.
+restic_rest_keys_dir: ""
+restic_rest_offsite_keys: []
+restic_rest_keys_readme: |
+  restic passwords for this platform's backups, placed by roles/restic_rest from the password manager;
+  a hand edit is overwritten.
+  <name>.pass  one repository's password, or one rest-server login's.
+  Restore with nothing else left: RESTIC_REPOSITORY={{ restic_rest_dir }}/data/<repository> (as root)
+  RESTIC_PASSWORD_FILE=<this directory>/<name>.pass restic snapshots, then restic restore or restic dump.
+  Files: {% for k in restic_rest_offsite_keys %}{{ k.file }}.pass{{ ' ' if not loop.last }}{% endfor %}
+
+# THE AUDITOR'S DOOR: public keys admitted to the connecting account for ONE command, which lists and prints the
+# check results a scheduled job writes into restic_rest_audit_dir, and nothing else. Empty: no door.
+restic_rest_audit_keys: []                                 # e.g. ["ssh-ed25519 AAAA... auditor"]
+restic_rest_audit_dir: "{{ restic_rest_dir }}/checks"
+restic_rest_audit_read: "{{ restic_rest_dir }}/audit-read.sh"

@@ -12,9 +12,7 @@ who wrote none of it rebuilds a working copy from it alone.
 
 ## Patterns still to write
 
-| Pattern | What it will explain |
-|---|---|
-| What it costs | The yearly total by kind: hardware, services, subscriptions |
+None: every pattern this list named is written.
 
 ## Enterprise ideas, each with a verdict
 
@@ -39,7 +37,7 @@ pattern with a drill; *consider* means it is open; *declined* means it is not do
 | Reliability | Full high availability for every service | declined: a standby for the few single points covers it |
 | Delivery | Signed builds and a bill of materials (cosign, SLSA) | declined: pinned inputs and a recorded push give most of the value ([Deploys and supply chain](../deploys/README.md)) |
 | Information | Formal frameworks (SOC 2, ISO 27001) | declined until a client asks for one |
-| Capacity | Cost tracking | declined: the costs are few and fixed |
+| Capacity | Cost tracking | declined per item: the costs are few and fixed, so no amount is kept for one item; one yearly total by kind is kept, checked against the catalogue ([What it costs](../costs/README.md)) |
 
 ## Left out of neenv
 

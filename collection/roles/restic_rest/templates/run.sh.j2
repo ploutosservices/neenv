@@ -1,0 +1,37 @@
+#!/bin/sh
+# restic-rest's entrypoint, placed by roles/restic_rest: rest-server as a child, and its certificate renewed here
+# every hour. rest-server reads its certificate only at start, so a renewal restarts the child.
+set -u
+CERT=/tls/cert.pem KEY=/tls/key.pem
+STEP="/tools/step ca renew --force --expires-in {{ restic_rest_renew_expires_in }} --ca-url {{ restic_rest_ca_url }} --root /tools/root.crt"
+
+start() {
+    STARTED=$(sha256sum "$CERT" | cut -d' ' -f1)   # the certificate this child serves
+    rest-server --path "$DATA_DIRECTORY" --htpasswd-file "$PASSWORD_FILE" $OPTIONS &
+    PID=$!
+    echo "restic-rest: rest-server started (pid $PID)"
+}
+stop() { kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; }
+trap 'stop; exit 0' TERM INT
+
+renew() {
+    if $STEP "$CERT" "$KEY"; then
+        date -u +%Y-%m-%dT%H:%M:%SZ > /tls/last-renew-ok
+    else
+        echo "restic-rest: renewal FAILED (rc $?); an expired certificate is issued afresh by the next converge"
+    fi
+    # Compared with what the child STARTED on, not with the file before this renew: a certificate renewed or issued
+    # by any other hand (the play, a drill) is picked up at the next tick too.
+    if [ "$(sha256sum "$CERT" | cut -d' ' -f1)" != "$STARTED" ]; then
+        echo "restic-rest: the certificate on disk is not the one served; restarting rest-server"
+        stop; start
+    fi
+}
+
+[ -s "$PASSWORD_FILE" ] || touch "$PASSWORD_FILE"
+start
+while :; do
+    sleep 3600 & wait $!
+    kill -0 "$PID" 2>/dev/null || { echo "restic-rest: rest-server exited; the container restarts"; exit 1; }
+    renew
+done

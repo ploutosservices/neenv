@@ -169,6 +169,9 @@ How one layer is built well, with drills you can run yourself:
 - [Development kept out of production](patterns/dev-kept-out/README.md). A development machine refused by a
   production database by its address, before any password is looked at, so a production password copied there opens
   nothing; and a check that refuses a wide account or a refusal that comes too late.
+- [What it costs](patterns/costs/README.md). One total a year for each kind of cost, written from the statements,
+  with every machine, domain and paid service named under a kind and checked against the catalogue; no amount kept
+  for one item.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.

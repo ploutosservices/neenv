@@ -1,0 +1,30 @@
+#!/bin/bash
+# The auditor's door, placed by roles/restic_rest: the FORCED COMMAND of each auditor key in the connecting account's
+# authorized_keys. Whatever that key asks, sshd runs this and nothing else. It reads the directory the scheduled
+# checks write on this machine, at the moment it is asked, and prints a file's bytes as they are. It writes nothing
+# but its own log line.
+#   list                  one line per file: size, time of writing (UTC), name
+#   get <name>.json       that file, byte for byte          e.g.  get app-a.json   get app-a.check.json
+set -u
+D=${AUDIT_READ_DIR:-{{ restic_rest_audit_dir }}}
+LOG=${AUDIT_READ_LOG:-$HOME/audit-read.log}
+req=${SSH_ORIGINAL_COMMAND:-list}
+say() { printf '%s audit from=%s %s\n' "$(date -u +%FT%TZ)" "${SSH_CLIENT%% *}" "$1" >> "$LOG" 2>/dev/null || true; }
+case "$req" in
+  list)
+    say "list"
+    cd "$D" 2>/dev/null || { echo "audit-read: $D is not there" >&2; exit 3; }
+    for f in *.json; do [ -f "$f" ] && printf '%s %s %s\n' "$(stat -c %s "$f")" "$(date -u -r "$f" +%FT%TZ)" "$f"; done
+    ;;
+  "get "*)
+    f=${req#get }
+    [[ "$f" =~ ^[a-z0-9][a-z0-9.-]*\.json$ ]] || { say "refused: ${f:0:80}"; echo "audit-read: refused, a name is <repository>.json or <repository>.check.json" >&2; exit 2; }
+    [ -f "$D/$f" ] || { say "no such file: $f"; echo "audit-read: no such file: $f" >&2; exit 3; }
+    say "get $f"
+    cat -- "$D/$f"
+    ;;
+  *)
+    say "refused: ${req:0:80}"
+    echo "audit-read: list | get <name>.json" >&2; exit 2
+    ;;
+esac

@@ -1,0 +1,262 @@
+---
+# roles/restic_rest (neenv patterns/disaster-recovery, the append-only copy abroad). Every docker act goes through
+# restic_rest_docker, so a NAS that allows no become can run it as "sudo docker". Under --check, only reads run.
+
+- name: Refuse a server with no address, name, CA or way to read passwords
+  assert:
+    that:
+      - restic_rest_listen | length > 0
+      - restic_rest_name | length > 0
+      - restic_rest_ca_url | length > 0
+      - restic_rest_ca_host | length > 0
+      - restic_rest_root | length > 0
+      - (restic_rest_users + restic_rest_offsite_keys) | length == 0 or restic_rest_password_command | length > 0
+    fail_msg: >-
+      restic_rest_listen, restic_rest_name, restic_rest_ca_url, restic_rest_ca_host and restic_rest_root are required,
+      and restic_rest_password_command when restic_rest_users or restic_rest_offsite_keys is not empty.
+
+- name: The address the CA's name resolves to inside the container, when one is given
+  set_fact:
+    _rr_add_host: "{{ ('--add-host ' ~ (restic_rest_ca_url | urlsplit('hostname')) ~ ':' ~ restic_rest_ca_address)
+                      if restic_rest_ca_address | length > 0 else '' }}"
+
+- name: Directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ restic_rest_dir }}/data"
+    - "{{ restic_rest_dir }}/tls"
+    - "{{ restic_rest_tools_dir }}"
+
+- name: The step CLI on the controller (static, checksum-pinned)
+  delegate_to: localhost
+  become: false
+  run_once: true
+  get_url:
+    url: "https://github.com/smallstep/cli/releases/download/v{{ restic_rest_step_version }}/step_linux_{{ restic_rest_step_version }}_amd64.tar.gz"
+    dest: "/tmp/step_linux_{{ restic_rest_step_version }}_amd64.tar.gz"
+    checksum: "sha256:{{ restic_rest_step_sha256 }}"
+    mode: "0644"
+
+- name: Unpack step on the controller
+  delegate_to: localhost
+  become: false
+  run_once: true
+  unarchive:
+    src: "/tmp/step_linux_{{ restic_rest_step_version }}_amd64.tar.gz"
+    dest: /tmp
+    creates: "/tmp/step_{{ restic_rest_step_version }}/bin/step"
+
+- name: step and the root onto this machine
+  copy:
+    src: "{{ item.src }}"
+    dest: "{{ restic_rest_tools_dir }}/{{ item.dest }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: "/tmp/step_{{ restic_rest_step_version }}/bin/step", dest: step, mode: "0755"}
+    - {src: "{{ restic_rest_root }}", dest: root.crt, mode: "0644"}
+
+- name: The entrypoint
+  template:
+    src: run.sh.j2
+    dest: "{{ restic_rest_tools_dir }}/run.sh"
+    mode: "0755"
+
+# ── The certificate: valid, chained to your root, unexpired, for this name — or issued afresh ──
+- name: Is the certificate ours and in date?
+  command: >-
+    {{ restic_rest_docker }} run --rm --entrypoint /tools/step
+    -v {{ restic_rest_dir }}/tls:/tls -v {{ restic_rest_tools_dir }}:/tools:ro
+    {{ restic_rest_image }} certificate verify /tls/cert.pem --roots /tools/root.crt
+    --host {{ restic_rest_name }}
+  register: _rr_verify
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Issue the certificate (its key born on this machine)
+  when: _rr_verify.rc != 0 and not ansible_check_mode
+  block:
+    - name: One-time token on the CA machine (the provisioner's password never leaves it)
+      delegate_to: "{{ restic_rest_ca_host }}"
+      become: true
+      command: >-
+        step ca token {{ restic_rest_name }} --san {{ restic_rest_name }}
+        --provisioner {{ restic_rest_ca_provisioner }} --password-file {{ restic_rest_ca_password_file }}
+        --ca-url {{ restic_rest_ca_url }} --root {{ restic_rest_ca_host_root }}
+      register: _rr_token
+      no_log: true
+
+    - name: step ca certificate on this machine
+      command: >-
+        {{ restic_rest_docker }} run --rm --entrypoint /tools/step --network host {{ _rr_add_host }}
+        -v {{ restic_rest_dir }}/tls:/tls -v {{ restic_rest_tools_dir }}:/tools:ro
+        {{ restic_rest_image }} ca certificate --force --token {{ _rr_token.stdout }}
+        --ca-url {{ restic_rest_ca_url }} --root /tools/root.crt
+        {{ restic_rest_name }} /tls/cert.pem /tls/key.pem
+      no_log: true
+      register: _rr_issued
+
+    - name: The new certificate verifies
+      command: >-
+        {{ restic_rest_docker }} run --rm --entrypoint /tools/step
+        -v {{ restic_rest_dir }}/tls:/tls -v {{ restic_rest_tools_dir }}:/tools:ro
+        {{ restic_rest_image }} certificate verify /tls/cert.pem --roots /tools/root.crt
+        --host {{ restic_rest_name }}
+      changed_when: false
+
+# ── The container: recreated when its declaration changes, found by a label it carries ──
+- name: The declaration's hash
+  set_fact:
+    _rr_decl: >-
+      {{ [restic_rest_image, restic_rest_listen, restic_rest_options, restic_rest_ca_address,
+          lookup('template', 'run.sh.j2')] | join('|') | hash('sha256') }}
+
+- name: The running container's hash
+  command: "{{ restic_rest_docker }} inspect restic-rest --format {% raw %}'{{ index .Config.Labels \"neenv.decl\" }}'{% endraw %}"
+  register: _rr_running
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: (Re)create restic-rest
+  when: (_rr_running.stdout | trim) != _rr_decl or _rr_issued is changed
+  block:
+    - name: Remove the old container
+      command: "{{ restic_rest_docker }} rm -f restic-rest"
+      failed_when: false
+
+    - name: Run restic-rest
+      command: >-
+        {{ restic_rest_docker }} run -d --name restic-rest --restart always --network host {{ _rr_add_host }}
+        --label neenv.decl={{ _rr_decl }}
+        -e DATA_DIRECTORY=/data -e PASSWORD_FILE=/data/.htpasswd
+        -e "OPTIONS=--listen {{ restic_rest_listen }} {{ restic_rest_options }}"
+        -v {{ restic_rest_dir }}/data:/data -v {{ restic_rest_dir }}/tls:/tls
+        -v {{ restic_rest_tools_dir }}:/tools:ro
+        --entrypoint /tools/run.sh {{ restic_rest_image }}
+
+# ── Logins: each declared user's bcrypt line, set only when absent or not matching ──
+- name: Read the login passwords on the controller
+  delegate_to: localhost
+  become: false
+  command: "{{ restic_rest_password_command }} '{{ item.item }}'"
+  loop: "{{ restic_rest_users }}"
+  register: _rr_pw
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Read the current htpasswd
+  command: "{{ restic_rest_docker }} exec restic-rest cat /data/.htpasswd"
+  register: _rr_htpasswd
+  changed_when: false
+  check_mode: false
+  when: restic_rest_users | length > 0
+
+# python3-bcrypt on the controller compares each password with its line; no password is printed.
+- name: Which logins do not match
+  delegate_to: localhost
+  become: false
+  command: python3 -c "import bcrypt,sys; h=dict(l.split(':',1) for l in sys.argv[1].splitlines() if ':' in l); u=sys.argv[2]; print('ok' if u in h and bcrypt.checkpw(sys.stdin.read().rstrip(chr(10)).encode(), h[u].strip().replace('$2y$','$2b$',1).encode()) else 'set')" "{{ _rr_htpasswd.stdout }}" "{{ item.item.user }}"
+  args:
+    stdin: "{{ item.stdout }}"
+  loop: "{{ _rr_pw.results }}"
+  loop_control:
+    label: "{{ item.item.user }}"
+  register: _rr_match
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Set each login that does not match (bcrypt, password on stdin)
+  command: "{{ restic_rest_docker }} exec -i restic-rest htpasswd -B -i /data/.htpasswd {{ item.0.item.user }}"
+  args:
+    stdin: "{{ item.0.stdout }}"
+  loop: "{{ _rr_pw.results | zip(_rr_match.results) | list }}"
+  loop_control:
+    label: "{{ item.0.item.user }}"
+  when: item.1.stdout | trim == 'set'
+  no_log: true
+
+- name: rest-server answers over TLS with your CA's certificate
+  delegate_to: localhost
+  become: false
+  command: >-
+    curl -s -o /dev/null -w '%{http_code}' --max-time 15 --cacert {{ restic_rest_root }}
+    --resolve {{ restic_rest_name }}:{{ restic_rest_listen.split(':')[-1] }}:{{ restic_rest_listen.rsplit(':', 1)[0] }}
+    https://{{ restic_rest_name }}:{{ restic_rest_listen.split(':')[-1] }}/
+  register: _rr_reach
+  retries: 5
+  delay: 3
+  until: _rr_reach.stdout in ['401', '200', '404', '405']
+  changed_when: false
+  check_mode: false
+
+# ── The off-site password copy: each password on this machine, apart from the repositories ──
+- name: The off-site password copy
+  when: restic_rest_keys_dir | length > 0
+  block:
+    - name: The key directory (apart from the repositories)
+      file:
+        path: "{{ restic_rest_keys_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Read each password on the controller
+      delegate_to: localhost
+      become: false
+      command: "{{ restic_rest_password_command }} '{{ item.item }}'"
+      loop: "{{ restic_rest_offsite_keys }}"
+      register: _rr_keys
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Place each password file
+      copy:
+        dest: "{{ restic_rest_keys_dir }}/{{ item.item.file }}.pass"
+        content: "{{ item.stdout }}"
+        mode: "0600"
+      loop: "{{ _rr_keys.results }}"
+      loop_control:
+        label: "{{ item.item.file }}"
+      no_log: true
+      diff: false
+
+    - name: README beside them
+      copy:
+        dest: "{{ restic_rest_keys_dir }}/README.txt"
+        mode: "0600"
+        content: "{{ restic_rest_keys_readme }}"
+
+    - name: Each file equals its item (sha256 on both sides, no value printed)
+      shell: "sha256sum {{ restic_rest_keys_dir }}/{{ item.item.file }}.pass | cut -d' ' -f1"
+      loop: "{{ _rr_keys.results }}"
+      loop_control:
+        label: "{{ item.item.file }}"
+      register: _rr_keysum
+      changed_when: false
+      check_mode: false
+      failed_when: _rr_keysum.stdout | trim != (item.stdout | hash('sha256'))
+      no_log: true
+
+# ── The auditor's door: each auditor key runs one read command and nothing else ──
+- name: The auditor's door
+  when: restic_rest_audit_keys | length > 0
+  block:
+    - name: The auditor's read command
+      template:
+        src: audit-read.sh.j2
+        dest: "{{ restic_rest_audit_read }}"
+        mode: "0755"
+
+    - name: Each auditor key runs that command and nothing else
+      ansible.posix.authorized_key:
+        user: "{{ ansible_user }}"
+        key: "{{ item }}"
+        key_options: 'command="{{ restic_rest_audit_read }}",restrict'
+        state: present
+      loop: "{{ restic_rest_audit_keys }}"

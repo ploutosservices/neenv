@@ -109,3 +109,12 @@
     - role: step_ca
       vars:
         step_ca_standby: true
+
+# The machine in [backup_abroad] holds the append-only copy at another site once restic_rest_listen, restic_rest_name,
+# restic_rest_ca_url, restic_rest_ca_host and restic_rest_root say where it listens and who signs its certificate.
+- name: The append-only copy abroad (patterns/disaster-recovery)
+  hosts: backup_abroad
+  become: true
+  roles:
+    - role: restic_rest
+      when: restic_rest_listen | default('') | length > 0
