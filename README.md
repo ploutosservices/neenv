@@ -151,6 +151,9 @@ How one layer is built well, with drills you can run yourself:
 - [Secrets and tokens](patterns/secrets-and-tokens/README.md). Machine secrets in one store per environment, one
   path per reader, read with the reader's own certificate for an hour-long token, every request audited, and how
   secrets are rotated and broken glass is kept.
+- [The door](patterns/the-door/README.md). Two sign-in doors with production apart, a client per application and
+  environment with exact return addresses, and the roles one person gives another declared by each application
+  and made at the door.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.
