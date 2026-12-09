@@ -23,7 +23,6 @@ who wrote none of it rebuilds a working copy from it alone.
 | Shared services | The proxy (TLS, limits, floods), databases, object store, scheduler, mail and chat, each one layer every application uses |
 | Encryption for few readers | Records only their readers can open: a household's key, customer-supplied keys in the object store |
 | Deploys and supply chain | Production changed only by audited steps; where code comes from, pinned and checked ([patching](../patching/README.md) is written) |
-| Recovery targets | How long each store may be down and how much it may lose; backups, the scheduled restore and losing a whole site are written in [Disaster recovery](../disaster-recovery/README.md), and [one tenant](../restore-one-tenant/README.md) |
 | Moving a store of record | An application's database moved to another engine with no replica: one recorded state (old, draining, drained, new); the drain closes writes at the one connection point and compares every row; a service boots on the new store only once drained; rollback without a restore only until the first write on the new store; the old store's binlog, not a table checksum, proves it was left untouched. Built and rehearsed twice by one application |
 | Watching and logs | Checks, alerts and the audit log; what logs keep of tenant data, and for how long; per-tenant limits |
 | Checks, not trust | An agent's work is caught where it lands: the push refuses a commit with no reason, a check refuses what does not match |

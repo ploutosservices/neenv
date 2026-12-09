@@ -128,6 +128,9 @@ How one layer is built well, with drills you can run yourself:
   authorise work.
 - [A standby for the CA](patterns/ca-standby/README.md). Yesterday's copy of the certificate authority in the other
   site, stopped and without its key password; one command fences the old one, unlocks the copy and proves it.
+- [Recovery targets](patterns/recovery-targets/README.md). Each store's recovery point and recovery time written
+  beside its schedule, and a check that refuses a store with none, a point the schedule cannot meet, a stale copy
+  and a slow restore.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.
