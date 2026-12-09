@@ -15,7 +15,6 @@ who wrote none of it rebuilds a working copy from it alone.
 | Pattern | What it will explain |
 |---|---|
 | Machines, network and egress | Provisioning from the catalogue; the private mesh; what may reach what, inward and outward; one server or many, and the reasons to split |
-| Certificates for private names | Let's Encrypt by DNS challenge, so a private site carries a publicly trusted certificate, and the cost: the name appears in Certificate Transparency logs |
 | Agent identity | How each agent proves who it is, the least it may do, and how its credentials are revoked |
 | Secrets and tokens | One path per client and environment, read by the reader's own identity; rotation and expiry; break-glass access |
 | The door | A sign-in client per tenant and environment; roles given at the door |

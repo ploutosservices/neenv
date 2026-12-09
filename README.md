@@ -143,6 +143,9 @@ How one layer is built well, with drills you can run yourself:
 - [The first day](patterns/first-day/README.md). The first secret, the root key and the first administrator's
   device, in the order they must exist: each credential stored before it is used, the root key on no disk, and a
   device that makes its own key.
+- [Certificates for private names](patterns/private-names-certs/README.md). A private site with a publicly trusted
+  certificate, issued by DNS challenge; the server, not the address, keeps the internet out; and the cost: every
+  name is in public Certificate Transparency logs.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.
