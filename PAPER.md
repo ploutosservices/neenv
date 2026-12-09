@@ -78,6 +78,7 @@ does, the row is a claim, and an agent should treat it as unproven.
 | Encryption for few readers | A household's values sealed on the way in to its public key, the private half locked by a passphrase no server holds; object-store files sealed by a key the writer sends with every request and the object server never keeps; a weekly proof that a read without the key is refused | structural | ours (the sealing, the restore proof and a drill) | OpenPGP, Garage | [encryption for few readers](patterns/few-readers/README.md) |
 | Deploys and supply chain | Production changed only by a push to its branch, accepted only from a named account and only when every commit names its work; the deploy done by a carrier in the same written steps every time; images pinned by digest, downloads by checksum, CI actions by commit, each exception declared with its reason | structural | ours (the push door, the deploy jobs and a drill) | Gitea and Gitea Actions, Windmill | [deploys and supply chain](patterns/deploys/README.md) |
 | Machines, network and egress | Every machine a row in one catalogue written from git and built from it; one private mesh with exactly one address per member; the internet reaching only named edges and the cloud machines; outbound traffic stated, the cloud metadata service blocked; a service split onto its own machine only for a named reason | structural | ours (the catalogue load, the mesh declaration and a drill) | NetBox, WireGuard, Ansible | [machines, network and egress](patterns/machines-and-egress/README.md) |
+| Development kept out of production | A development machine cannot open a production database whatever password it holds: PostgreSQL refuses its address before any login; MariaDB's host patterns not yet narrowed | structural | ours (the reject block and a drill) | PostgreSQL, MariaDB | [development kept out of production](patterns/dev-kept-out/README.md) |
 | Restoring one tenant | One tenant put back out of a shared database without touching another tenant's rows | structural | ours (a script) | the tenant restore | [restore one tenant](patterns/restore-one-tenant/README.md) |
 | Retention and departure | How long each kind of record is kept, and what a leaving tenant takes and leaves | structural | ours (the rule and its check; the departure verb not yet) | the retention rule | [retention](patterns/retention/README.md) |
 | Monitoring | Every layer checked; a failure reaches a person with what to do first | brand | third-party, two exporters ours (not yet published) | Prometheus, Alertmanager, Grafana, blackbox and node exporters | [alert runbooks](patterns/alert-runbooks/README.md) |
@@ -101,12 +102,8 @@ Each is known to be needed and is not built. When one is filled it moves into th
 
 | Idea | What it would do | Kind |
 |---|---|---|
-| The first day | How the first secret, the root key and the first administrator's device come to exist, written as steps | structural |
-| Build once, promote | One artefact, named by version or digest, moves from development to production unchanged | structural |
 | Egress control | What each machine may reach outward, declared and checked | structural |
-| The development machine kept out of every production store by the machines | A development machine cannot reach any production store, whatever credential it holds (done for PostgreSQL; the other database is next) | structural |
 | Scanning application dependencies | A known vulnerability in a pinned dependency is found without a person looking | brand |
-| Moving a store of record | An application's database moved to another engine by a recorded drain, compared row by row (built once by one application, not yet written as a pattern) | structural |
 | The router restored | A written, rehearsed restore of a site's router: the rebuild's first step, the one with no procedure written at all; the rebuild as a whole has not yet been run end to end ([disaster recovery](patterns/disaster-recovery/README.md)) | structural |
 
 The ideas considered and declined, each with its reason, are in [what comes next](patterns/what-comes-next/README.md).

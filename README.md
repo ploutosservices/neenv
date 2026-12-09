@@ -48,9 +48,9 @@ will do.
 | **A scheduler** | Every recurring job (backups, checks, renewals) runs in one place, where its last run can be seen. | Third-party | [Windmill](https://www.windmill.dev/); its jobs live in git  |
 | **Backups** | Every store copied each night to a second place and a third, off site, and a restore proved on a schedule rather than assumed. | Third-party | [restic](https://restic.net/) to a [REST server](https://github.com/restic/rest-server) at home and an append-only twin abroad; a nightly job restores and checks  |
 | **Monitoring** | Every layer and every service is checked, and a failure reaches a person. | Third-party, with two exporters of ours | [Prometheus](https://prometheus.io/), [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) and [Grafana](https://grafana.com/), with the [blackbox](https://github.com/prometheus/blackbox_exporter) and [node exporters](https://github.com/prometheus/node_exporter); alerts land in [Mattermost](https://mattermost.com/) and by email  |
-| **Logs** | Every server's journal copied, as it is written, to one store the sender can add to and never change. | Third-party | systemd-journal-upload and systemd-journal-remote ([pattern](patterns/central-logs/README.md)) |
+| **Logs** | Every server's journal copied, as it is written, to one store the sender can add to and never change. | Third-party | [systemd-journal-upload](https://www.freedesktop.org/software/systemd/man/latest/systemd-journal-upload.service.html) and [systemd-journal-remote](https://www.freedesktop.org/software/systemd/man/latest/systemd-journal-remote.service.html) ([pattern](patterns/central-logs/README.md)) |
 | **Time** | Every machine keeps the same clock from several agreeing sources. | Third-party | [chrony](https://chrony-project.org/) ([pattern](patterns/time/README.md)) |
-| **Patching** | Security fixes go in every night; the full upgrade and reboot once a month, one machine at a time. | Third-party | Debian's unattended-upgrades ([pattern](patterns/patching/README.md)) |
+| **Patching** | Security fixes go in every night; the full upgrade and reboot once a month, one machine at a time. | Third-party | Debian's [unattended-upgrades](https://wiki.debian.org/UnattendedUpgrades) ([pattern](patterns/patching/README.md)) |
 | **Mail** | Mail in for a named list of addresses, kept where a machine reads it; mail out signed so it is not taken for spam. | Third-party | [Postfix](https://www.postfix.org/) at the edge accepting only the listed addresses, with [OpenDKIM](http://www.opendkim.org/); [Dovecot](https://www.dovecot.org/) stores what arrives (LMTP into Maildir, read by machines, no IMAP served); outgoing mail through [Google Workspace](https://workspace.google.com/)  |
 | **Mail sent by applications** | One service that sends mail for every application, so none holds its own mail credentials; outside production every message goes to the tenant's own address, never the addressee. | Ours | [dakiya](https://github.com/ploutosservices/dakiya), sending through the edge above |
 | **Chat** | Where people and agents write to each other, and where alerts and job results are posted. | Third-party | Mattermost, signed in through the door  |
@@ -166,6 +166,9 @@ How one layer is built well, with drills you can run yourself:
 - [Machines, network and egress](patterns/machines-and-egress/README.md). Every machine a row in one catalogue and
   built from it, one private mesh with an address of its own for each member, the internet reaching only named
   edges, what leaves stated plainly, and a machine of its own for a service only for a reason that can be named.
+- [Development kept out of production](patterns/dev-kept-out/README.md). A development machine refused by a
+  production database by its address, before any password is looked at, so a production password copied there opens
+  nothing; and a check that refuses a wide account or a refusal that comes too late.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.

@@ -24,8 +24,8 @@ pattern with a drill; *consider* means it is open; *declined* means it is not do
 
 | Area | Idea | Verdict |
 |---|---|---|
-| Security | The development machine blocked from production by the machines, not only by credentials | adopt: PostgreSQL done ([Segmentation](../segmentation/README.md)); MariaDB's account host patterns are next |
-| Delivery | Build once and promote the same artefact (a version or digest) | adopt |
+| Security | The development machine blocked from production by the machines, not only by credentials | adopt: written, [Development kept out of production](../dev-kept-out/README.md); PostgreSQL refuses the development machines by address, MariaDB's host patterns are still open there |
+| Delivery | Build once and promote the same artefact (a version or digest) | declined from neenv: measured on 2026-12-09, none of the 16 deploy workflows in 10 repositories passes an artefact or a digest from one environment to the next; each environment deploys from its own branch and builds on its own machine, and the one framework application among them reads each environment's settings at build time, so one build cannot serve two environments until the application reads them at start. That change is in how an application builds, which is each application owner's practice (as with its schema changes, below), not the foundation's; what the foundation gives instead is in [Deploys and supply chain](../deploys/README.md): a recorded push that names its work, pinned inputs, and a check that production's commit is one staging passed |
 | Information | Retention, deletion and a tenant's departure | adopt: written, [Retention and a tenant's departure](../retention/README.md) |
 | Security | Per-agent sandboxes beyond the production block | declined: each agent is already its own operating-system user with its own work tree and identity ([The dev box](../dev-box/README.md)) |
 | Security | Secret rotation on a schedule (OpenBao leases, dynamic database credentials) | declined: the owner rotates after a leak, all at once on one day, not on a calendar; scheduled rotation broke more than it protected here. Where secrets live and who reads them is in [The root of trust](../root-of-trust/README.md) |
@@ -37,7 +37,7 @@ pattern with a drill; *consider* means it is open; *declined* means it is not do
 | Security | A default-deny host firewall (nftables) on the servers behind the routers | declined: the routers forward three ports, and bind addresses declared per socket and checked daily do the separating without a second list of ports ([why](../segmentation/README.md)); the machines with public addresses keep theirs |
 | Security | A cluster of hardware security modules | declined with the hardware token above: no token at all, so no cluster of them (the owner, 2026-12-09) |
 | Reliability | Full high availability for every service | declined: a standby for the few single points covers it |
-| Delivery | Signed builds and a bill of materials (cosign, SLSA) | declined: pinned dependencies and one promoted artefact give most of the value |
+| Delivery | Signed builds and a bill of materials (cosign, SLSA) | declined: pinned inputs and a recorded push give most of the value ([Deploys and supply chain](../deploys/README.md)) |
 | Information | Formal frameworks (SOC 2, ISO 27001) | declined until a client asks for one |
 | Capacity | Cost tracking | declined: the costs are few and fixed |
 

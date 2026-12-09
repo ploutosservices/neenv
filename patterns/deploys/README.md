@@ -60,8 +60,8 @@ The carriers' own guards are written into them, not shared: the application depl
 environment before its reset touches anything, the static sites' play refuses an empty source before a `--delete`
 copy, and the carriers print the commit they left on the machine.
 
-**What production runs is the commit, rebuilt.** The adopted idea "build once and promote the same artefact" is
-**not built**: each environment builds from its own branch on its own machine, so production's build is a second
+**What production runs is the commit, rebuilt.** The idea "build once and promote the same artefact" is
+**declined** ([What comes next](../what-comes-next/README.md)): each environment builds from its own branch on its own machine, so production's build is a second
 build of the code staging tested. One application holds the weaker promise by a check: its production deploy refuses
 a commit unless staging's checks recorded a commit that is its ancestor, with only data files changed since. The
 others rest on the merge alone. Signed builds and a bill of materials are declined ([What comes next](../what-comes-next/README.md)):
@@ -188,7 +188,7 @@ commit staging passed.
 
 ## What is still open
 
-- **Build once and promote is not built.** Production builds again from its branch; the only promotion held by a
+- **Build once and promote is declined.** Production builds again from its branch; the only promotion held by a
   check is one application's, and it compares content, not an artefact.
 - **CI actions are pinned by tag.** A tag on the action's repository can be moved to other code; pinning each to a
   commit is a small change not yet made.
