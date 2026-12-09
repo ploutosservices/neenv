@@ -14,10 +14,6 @@ who wrote none of it rebuilds a working copy from it alone.
 
 | Pattern | What it will explain |
 |---|---|
-| Machines, network and egress | Provisioning from the catalogue; the private mesh; what may reach what, inward and outward; one server or many, and the reasons to split |
-| Shared services | The proxy (TLS, limits, floods), databases, object store, scheduler, mail and chat, each one layer every application uses |
-| Encryption for few readers | Records only their readers can open: a household's key, customer-supplied keys in the object store |
-| Deploys and supply chain | Production changed only by audited steps; where code comes from, pinned and checked ([patching](../patching/README.md) is written) |
 | What it costs | The yearly total by kind: hardware, services, subscriptions |
 
 ## Enterprise ideas, each with a verdict

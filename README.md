@@ -154,6 +154,18 @@ How one layer is built well, with drills you can run yourself:
 - [The door](patterns/the-door/README.md). Two sign-in doors with production apart, a client per application and
   environment with exact return addresses, and the roles one person gives another declared by each application
   and made at the door.
+- [Shared services](patterns/shared-services/README.md). The layers every application uses, each owning one
+  promise: the proxy owns TLS and the caller's identity headers, databases take network logins only over TLS,
+  each bucket has one key, the scheduler runs every job, the mail door knows its environment, chat signs in at the door.
+- [Encryption for few readers](patterns/few-readers/README.md). Records the store cannot read: a household's
+  values sealed to its public key with the private half opened only in a person's browser, and object-store files
+  sealed with a key the object server never keeps.
+- [Deploys and supply chain](patterns/deploys/README.md). Production changed only by a recorded push that names
+  its work, deployed by the same written steps every time, and what a deploy pulls from outside fixed by content:
+  an image by digest, a download by checksum, a CI action by commit.
+- [Machines, network and egress](patterns/machines-and-egress/README.md). Every machine a row in one catalogue and
+  built from it, one private mesh with an address of its own for each member, the internet reaching only named
+  edges, what leaves stated plainly, and a machine of its own for a service only for a reason that can be named.
 - [Restoring one tenant](patterns/restore-one-tenant/README.md). One tenant put back from last week's backup
   out of a database the tenants share, with proof before anyone applies it that no other tenant's row changed.
 - [Walk-through](patterns/walk-through/README.md). One new tenant, from a domain name to a signed-in page.
