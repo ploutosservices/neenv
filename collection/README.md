@@ -1,0 +1,16 @@
+# The collection
+
+The Ansible roles behind the patterns, with defaults and an example inventory, untied from the estate they were
+written for. A role is published here only when its tree passes the same publishing gate as the rest of neenv: no
+name, address or account of ours anywhere in it.
+
+The roles arrive one at a time. Each names the pattern it implements; the pattern says why, the role says how.
+
+| Role | Pattern |
+|---|---|
+| [time_sync](roles/time_sync/README.md) | [time](../patterns/time/README.md) |
+
+Try it: copy `example/`, replace the machines in `inventory.ini`, and run
+`ansible-playbook site.yml` from that directory.
+
+Contributions are welcome as issues and pull requests; each is reviewed before it is merged.

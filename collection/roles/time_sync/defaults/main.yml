@@ -1,0 +1,15 @@
+---
+# roles/time_sync (neenv patterns/time): chrony on every machine, several sources, at least one authenticated.
+time_sync_skip: false            # a machine that keeps its own time service (declare it, and say why)
+time_sync_servers:
+  # three authenticated (NTS) servers from three operators: a forged answer cannot move the clock, and no one
+  # operator outvotes the others. None smears leap seconds (smearing and stepping servers disagree around a leap).
+  - {host: time.cloudflare.com, options: "iburst nts"}
+  - {host: nts.netnod.se, options: "iburst nts"}
+  - {host: ptbtime1.ptb.de, options: "iburst nts"}
+time_sync_pools:
+  - {host: 2.debian.pool.ntp.org, options: "iburst maxsources 2"}
+# move the clock only when this many sources agree
+time_sync_minsources: 2
+# node_exporter's textfile directory; chrony's tracking is written there every minute. Empty: no facts.
+time_sync_textfile_dir: /var/lib/prometheus/node_exporter

@@ -1,0 +1,19 @@
+# Managed by Ansible (roles/time_sync, neenv patterns/time) — do not edit on the host.
+{% for s in time_sync_servers %}
+server {{ s.host }} {{ s.options }}
+{% endfor %}
+{% for p in time_sync_pools %}
+pool {{ p.host }} {{ p.options }}
+{% endfor %}
+# move the clock only when this many sources agree, so one bad source cannot steer it
+minsources {{ time_sync_minsources }}
+# step a clock more than a second out, in the first three updates only; slew after that
+makestep 1 3
+# NTS checks a TLS certificate, which needs the clock roughly right; the plain sources set it first
+nocerttimecheck 1
+ntsdumpdir /var/lib/chrony
+driftfile /var/lib/chrony/chrony.drift
+rtcsync
+# the leap-second list tzdata ships
+leapseclist /usr/share/zoneinfo/leap-seconds.list
+logdir /var/log/chrony

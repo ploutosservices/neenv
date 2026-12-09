@@ -1,0 +1,7 @@
+---
+# ansible-playbook -i inventory.ini site.yml   (from collection/example; roles are found in ../roles)
+- name: Time on every machine (patterns/time)
+  hosts: managed
+  become: true
+  roles:
+    - time_sync

@@ -150,5 +150,6 @@ idea is not filled.
 
 The paper is proven when an agent that has never seen the original estate builds a working copy from nothing,
 using only this paper, the patterns and the template playbooks, and every pattern's drill passes on it. Until that
-rehearsal has run, this paper is a claim. The template playbooks are not yet published: they are published role by
-role, each once it carries no fact of the original estate, and listed here as they are.
+rehearsal has run, this paper is a claim. The template playbooks are published role by role in
+[collection/](collection/README.md), each once it carries no fact of the original estate, and listed here as they
+are: [time_sync](collection/roles/time_sync/README.md) (patterns/time).

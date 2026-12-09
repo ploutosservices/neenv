@@ -1,0 +1,64 @@
+---
+# roles/time_sync (neenv patterns/time). Debian or Ubuntu.
+- name: Time sync — this machine keeps its own
+  meta: end_host
+  when: time_sync_skip | bool
+
+- name: chrony installed (it replaces systemd-timesyncd, which the package removes)
+  apt:
+    name: chrony
+    state: present
+
+- name: chrony.conf
+  template:
+    src: chrony.conf.j2
+    dest: /etc/chrony/chrony.conf
+    mode: '0644'
+  notify: restart chrony
+
+- name: chrony enabled and running
+  systemd: {name: chrony, enabled: true, state: started}
+
+- name: systemd-timesyncd is not also running
+  systemd: {name: systemd-timesyncd, enabled: false, state: stopped}
+  failed_when: false
+
+# THE FACTS: chrony's own offset, every minute. The kernel's timex offset is 0 under chrony (it steers the clock
+# without the kernel's PLL), so judging that would never fire. Debian's prometheus-node-exporter-collectors ships
+# chrony.py and no timer for it; this is the timer. patterns/time/time.yml holds the alert rules that read it.
+- name: node_exporter's collectors (chrony.py)
+  apt:
+    name: prometheus-node-exporter-collectors
+    state: present
+  when: time_sync_textfile_dir | length > 0
+
+- name: chrony facts — service and timer
+  copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: '0644'
+  loop:
+    - name: chrony-facts.service
+      content: |
+        # Managed by Ansible (roles/time_sync).
+        [Unit]
+        Description=chrony's tracking as node_exporter facts
+        [Service]
+        Type=oneshot
+        ExecStart=/bin/sh -c 'python3 -I /usr/share/prometheus-node-exporter-collectors/chrony.py > {{ time_sync_textfile_dir }}/.chrony.prom.tmp && mv {{ time_sync_textfile_dir }}/.chrony.prom.tmp {{ time_sync_textfile_dir }}/chrony.prom'
+    - name: chrony-facts.timer
+      content: |
+        # Managed by Ansible (roles/time_sync).
+        [Unit]
+        Description=chrony facts every minute
+        [Timer]
+        OnBootSec=1min
+        OnUnitActiveSec=1min
+        [Install]
+        WantedBy=timers.target
+  loop_control: {label: "{{ item.name }}"}
+  when: time_sync_textfile_dir | length > 0
+
+- name: chrony facts timer runs
+  systemd: {name: chrony-facts.timer, enabled: true, state: started, daemon_reload: true}
+  when: time_sync_textfile_dir | length > 0
